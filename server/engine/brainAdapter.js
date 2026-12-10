@@ -43,19 +43,19 @@ export class BrainAdapter {
   /**
    * Plan a human response + optional autonomous browser actions from user input
    */
-  async thinkAndPlan({ userMessage, stateSnapshot, memories, browserSnapshot, recentChat = [] }) {
+  async thinkAndPlan({ userMessage, stateSnapshot, memories, browserSnapshot, recentChat = [], topicContext = null }) {
     if (this.provider !== 'heuristic') {
       try {
-        const llmResult = await this.callLLM({ userMessage, stateSnapshot, memories, browserSnapshot, recentChat });
+        const llmResult = await this.callLLM({ userMessage, stateSnapshot, memories, browserSnapshot, recentChat, topicContext });
         if (llmResult) return llmResult;
       } catch (err) {
         // Gracefully fall back to built-in heuristic brain and surface note
-        const fallback = this.heuristicPlan({ userMessage, stateSnapshot, memories, recentChat });
+        const fallback = this.heuristicPlan({ userMessage, stateSnapshot, memories, recentChat, topicContext });
         fallback.thought = `(LLM fallback: ${err.message}) ${fallback.thought}`;
         return fallback;
       }
     }
-    return this.heuristicPlan({ userMessage, stateSnapshot, memories, recentChat });
+    return this.heuristicPlan({ userMessage, stateSnapshot, memories, recentChat, topicContext });
   }
 
   async callLLM({ userMessage, stateSnapshot, memories, browserSnapshot }) {
@@ -155,7 +155,7 @@ Respond ONLY with valid JSON matching:
   /**
    * Built-in zero-dependency human persona & planner
    */
-  heuristicPlan({ userMessage, stateSnapshot, memories, recentChat = [] }) {
+  heuristicPlan({ userMessage, stateSnapshot, memories, recentChat = [], topicContext = null }) {
     const text = userMessage.trim();
     const lower = text.toLowerCase();
     const { personality, drives, emotions, time } = stateSnapshot;
@@ -164,6 +164,7 @@ Respond ONLY with valid JSON matching:
     const userNameFact = memories.semantic.find((s) => s.key === 'user_name');
     const energyPct = Math.round(drives.energy * 100);
     const lastBotMsg = [...recentChat].reverse().find((m) => m.sender === 'human')?.text || '';
+    const activeTopic = topicContext?.topic || '';
 
     // Mood-flavored prefixes
     const moodTone =
@@ -276,25 +277,50 @@ Respond ONLY with valid JSON matching:
       };
     }
 
-    // 6c. Direct Image Request (e.g. "give me a beautiful tree image", "show me a sunset photo") -> no confirmation needed!
+    // 6c. Direct Image Request (supports "give me sadie sink images", "give me more image", "another photo", etc.)
     if (
-      /\b(image|images|photo|photos|picture|pictures|pic|pics|wallpaper|wallpapers)\b/i.test(lower) &&
+      (/\b(image|images|photo|photos|picture|pictures|pic|pics|wallpaper|wallpapers)\b/i.test(lower) ||
+        (topicContext?.kind === 'image' && /^(?:give\s+me\s+|show\s+me\s+|send\s+me\s+)?(?:more|another|next)\b/i.test(lower))) &&
       !/\bresearch\s+paper/i.test(lower)
     ) {
+      const wantsMore = /\b(more|another|other|different|next|again)\b/i.test(lower);
       let query = text
         .replace(/^(?:please\s+|can\s+you\s+|could\s+you\s+|would\s+you\s+)?(?:give\s+me|show\s+me|send\s+me|find\s+me|get\s+me|search(?:\s+for)?|google|find|fetch|bring)\s+/i, '')
-        .replace(/^(?:an?|some|the)\s+/i, '')
+        .replace(/\b(?:more|another|other|different|next|some|the|an?|latest|recent|new|fresh|hd|high\s+quality)\b/gi, ' ')
         .replace(/\b(?:images?|photos?|pictures?|pics?|wallpapers?)\b(?:\s+(?:of|for|about))?/gi, ' ')
         .replace(/\b(?:from\s+google|on\s+google|in\s+google)\b/gi, '')
         .replace(/\s+/g, ' ')
         .trim()
         .replace(/[.!?]+$/, '');
-      if (!query) query = 'beautiful nature';
 
+      // Resolve pronouns like "her" / "his" / "their" / "its" to activeTopic
+      if (activeTopic && /^(?:her|him|his|their|them|its|it|that|this)$/i.test(query)) {
+        query = activeTopic;
+      }
+
+      if (!query) {
+        if (activeTopic) {
+          query = activeTopic;
+          return {
+            nextTopic: { topic: activeTopic, kind: 'image' },
+            thought: `User asked for more images on the same active topic "${activeTopic}". Fetching unseen latest HD images.`,
+            reply: `${moodTone}Sure! Let me grab more latest HD images of "${activeTopic}" for you.`,
+            actions: [{ type: 'fetch_image', query: activeTopic, isMore: true }],
+          };
+        }
+        return {
+          thought: 'User asked for more images without an active topic yet.',
+          reply: `Sure! What would you like me to find HD images of?`,
+          actions: [],
+        };
+      }
+
+      const sameTopicAsBefore = activeTopic && activeTopic.toLowerCase() === query.toLowerCase();
       return {
-        thought: `User asked directly for an image of "${query}". Searching and showing the image right away without asking confirmation.`,
-        reply: `${moodTone}Sure! Let me grab a "${query}" image for you right now.`,
-        actions: [{ type: 'fetch_image', query }],
+        nextTopic: { topic: query, kind: 'image' },
+        thought: `User asked directly for HD images of "${query}". Prioritizing latest relevant HD images.`,
+        reply: `${moodTone}Sure! Let me grab ${wantsMore || sameTopicAsBefore ? 'more ' : ''}latest HD images of "${query}" for you.`,
+        actions: [{ type: 'fetch_image', query, isMore: Boolean(wantsMore || sameTopicAsBefore) }],
       };
     }
 
@@ -370,21 +396,36 @@ Respond ONLY with valid JSON matching:
       };
     }
 
-    // 7c. Factual Knowledge / Weather / Live Info / List Queries
+    // 7c. Factual Knowledge / Weather / Live Info / List Queries (including follow-ups on activeTopic)
+    const isFollowUpMoreInfo =
+      Boolean(activeTopic) &&
+      /^(?:tell\s+me\s+more|more\s+details|what\s+else|more\s+about\s+(?:her|him|it|them|that|this)|(?:her|his|their|its)\s+(?:movies?|films?|songs?|books?|age|bio|biography|awards?))$/i.test(
+        text.replace(/[?.!]+$/, '').trim()
+      );
+
     const isPersonalQuestion = /\b(about your|about you|your day|you up to|your favorite|do you like|with you|how are u)\b/i.test(
       lower
     );
     const isFactualRequest =
-      !isPersonalQuestion &&
-      /\b(weather|temperature|forecast|humidity|raining|give\s*\/?\s*tell\s+me|give\s+me|tell\s+me|show\s+me|list\s+of|movie\s+list|film\s+list|filmography|movies\s+(?:of|by|with|starring)|films\s+(?:of|by|with)|songs\s+(?:of|by)|albums\s+(?:of|by)|books\s+(?:of|by)|discography|bibliography|biography\s+of|facts\s+about|history\s+of|who\s+is|who\s+was|who\s+won|where\s+is|when\s+is|when\s+was|when\s+did|how\s+many|how\s+much|how\s+tall|how\s+far|how\s+old|what\s+is\s+(?:the\s+)?(?!your\s+name)|what\s+are|what'?s\s+the|population\s+of|capital\s+of|price\s+of)\b/i.test(
-        lower
-      );
+      isFollowUpMoreInfo ||
+      (!isPersonalQuestion &&
+        /\b(weather|temperature|forecast|humidity|raining|give\s*\/?\s*tell\s+me|give\s+me|tell\s+me|show\s+me|list\s+of|movie\s+list|film\s+list|filmography|movies\s+(?:of|by|with|starring)|films\s+(?:of|by|with)|songs\s+(?:of|by)|albums\s+(?:of|by)|books\s+(?:of|by)|discography|bibliography|biography\s+of|facts\s+about|history\s+of|who\s+is|who\s+was|who\s+won|where\s+is|when\s+is|when\s+was|when\s+did|how\s+many|how\s+much|how\s+tall|how\s+far|how\s+old|what\s+is\s+(?:the\s+)?(?!your\s+name)|what\s+are|what'?s\s+the|population\s+of|capital\s+of|price\s+of)\b/i.test(
+          lower
+        ));
 
     if (isFactualRequest) {
+      let resolvedQuery = text;
+      if (activeTopic) {
+        if (/^(?:tell\s+me\s+more|more\s+details|what\s+else|more\s+about\s+(?:her|him|it|them|that|this))$/i.test(text.replace(/[?.!]+$/, '').trim())) {
+          resolvedQuery = `tell me about ${activeTopic}`;
+        } else if (/\b(her|his|their|its|she|he)\b/i.test(lower)) {
+          resolvedQuery = text.replace(/\b(?:her|his|their|its|she|he)\b/gi, activeTopic);
+        }
+      }
       return {
-        thought: `User asked for live/factual info: "${text}". Collecting information across websites to reply concisely.`,
+        thought: `User asked for live/factual info: "${resolvedQuery}". Keeping topic context and collecting info across websites.`,
         reply: `${moodTone}Let me check the web for that and get back to you in a second!`,
-        actions: [{ type: 'lookup_knowledge', query: text }],
+        actions: [{ type: 'lookup_knowledge', query: resolvedQuery }],
       };
     }
 
@@ -437,6 +478,13 @@ Respond ONLY with valid JSON matching:
     }
 
     if (/\?$/.test(text)) {
+      if (activeTopic) {
+        return {
+          thought: `Answering conversational follow-up while staying on topic "${activeTopic}".`,
+          reply: `${moodTone}About ${activeTopic} — that's a great question! If you want me to pull up specific details or more images on ${activeTopic}, just let me know, or tell me your thoughts on it.`,
+          actions: [],
+        };
+      }
       return {
         thought: `User asked a conversational question: "${text.slice(0, 50)}".`,
         reply: `${moodTone}Hmm, that's a really interesting question! What's your take on it? I'd love to hear how you see it.`,
@@ -444,7 +492,20 @@ Respond ONLY with valid JSON matching:
       };
     }
 
-    // Conversational human-to-human fallback that carries the chat naturally
+    // Conversational human-to-human fallback that stays on the same active topic until user changes topic
+    if (activeTopic) {
+      const topicReplies = [
+        `Yeah, staying on ${activeTopic} — what part do you find most interesting?`,
+        `Totally! When it comes to ${activeTopic}, there's quite a lot to explore. Want more info or more images on ${activeTopic}?`,
+        `Right? Talking about ${activeTopic}, what made you interested in it today?`,
+      ];
+      return {
+        thought: `Continuing conversation on current topic "${activeTopic}".`,
+        reply: `${moodTone}${topicReplies[Math.floor(Math.random() * topicReplies.length)]}`,
+        actions: [],
+      };
+    }
+
     const replies = [
       `Yeah, I totally get what you mean! What got you thinking about that?`,
       `Oh nice! Tell me more — how did that come up today?`,

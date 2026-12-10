@@ -38,6 +38,7 @@ export class HumanAgent extends EventEmitter {
     this.chatHistory = [];
     this.pendingResearch = null; // { topic } when awaiting paper count (1-10)
     this.researchDialog = null;  // null | { step: 'confirm_help' | 'awaiting_topic' | 'awaiting_count', topic? }
+    this.topicContext = { topic: null, kind: null, shownImageUrls: [], imagePage: 0 };
 
     this.actionQueue = Promise.resolve();
     this.isExecuting = false;
@@ -240,9 +241,22 @@ export class HumanAgent extends EventEmitter {
       memories,
       browserSnapshot: this.browser.getSnapshot(),
       recentChat: this.chatHistory.slice(-8),
+      topicContext: this.topicContext,
     });
 
     this.addThought(plan.thought, 'reasoning');
+
+    if (plan.nextTopic?.topic) {
+      const sameTopic =
+        this.topicContext.topic &&
+        this.topicContext.topic.toLowerCase() === plan.nextTopic.topic.toLowerCase();
+      this.topicContext = {
+        topic: plan.nextTopic.topic,
+        kind: plan.nextTopic.kind || this.topicContext.kind,
+        shownImageUrls: sameTopic ? this.topicContext.shownImageUrls : [],
+        imagePage: sameTopic ? this.topicContext.imagePage : 0,
+      };
+    }
 
     if (plan.confirmResearchHelp) {
       this.researchDialog = { step: 'confirm_help' };
@@ -320,7 +334,9 @@ export class HumanAgent extends EventEmitter {
   async executeSingleAction(action) {
     switch (action.type) {
       case 'fetch_image':
-        await this.actFetchImage(action.query || 'beautiful tree');
+        await this.actFetchImage(action.query || this.topicContext.topic || 'beautiful tree', {
+          isMore: Boolean(action.isMore),
+        });
         break;
       case 'lookup_knowledge':
         await this.actLookupKnowledge(action.query || '');
@@ -407,19 +423,47 @@ export class HumanAgent extends EventEmitter {
     }
   }
 
-  async actFetchImage(query) {
-    this.addThought(`Searching for "${query}" images to show directly in chat.`, 'action');
+  async actFetchImage(query, { isMore = false } = {}) {
+    const cleanQuery = String(query || this.topicContext.topic || 'beautiful nature').trim();
+    const sameTopic =
+      this.topicContext.topic &&
+      this.topicContext.topic.toLowerCase() === cleanQuery.toLowerCase();
+
+    if (!sameTopic) {
+      this.topicContext = {
+        topic: cleanQuery,
+        kind: 'image',
+        shownImageUrls: [],
+        imagePage: 0,
+      };
+    } else if (isMore) {
+      this.topicContext.imagePage += 1;
+      this.topicContext.kind = 'image';
+    }
+
+    this.addThought(`Searching for latest HD "${cleanQuery}" images to show directly in chat.`, 'action');
     await this.humanMoveAndClick('tab:tab-1');
     if (this.browser.getActiveTab().url.startsWith('browser://article/')) {
       await this.humanMoveAndClick('backToSearch');
     }
 
-    await this.humanType('searchInput', query);
+    await this.humanType('searchInput', cleanQuery);
     await sleep(160 + Math.random() * 120);
     await this.humanMoveAndClick('searchBtn');
 
-    const imgData = await searchImages(query, { limit: 3 });
-    this.browser.setImageSearchResults(query, imgData);
+    const imgData = await searchImages(cleanQuery, {
+      limit: 3,
+      excludeUrls: this.topicContext.shownImageUrls,
+      pageOffset: this.topicContext.imagePage,
+    });
+
+    for (const img of imgData.images) {
+      if (img.url && !this.topicContext.shownImageUrls.includes(img.url)) {
+        this.topicContext.shownImageUrls.push(img.url);
+      }
+    }
+
+    this.browser.setImageSearchResults(cleanQuery, imgData);
     this.emit('browser', this.browser.getSnapshot());
     this.state.activity = 'reading';
     this.broadcastState();
@@ -427,7 +471,9 @@ export class HumanAgent extends EventEmitter {
 
     this.addChatMessage(
       'human',
-      `Here ${imgData.images.length > 1 ? 'are some images' : 'is an image'} for "${query}" — click any image to view it in big screen!`,
+      `Here ${imgData.images.length > 1 ? 'are' : 'is'} ${isMore ? 'more ' : ''}HD ${
+        imgData.images.length > 1 ? 'images' : 'image'
+      } of "${cleanQuery}" — click any image to view it in big screen!`,
       { images: imgData.images }
     );
     this.state.applyEvent('discovery', 0.6);
@@ -447,6 +493,16 @@ export class HumanAgent extends EventEmitter {
     await this.humanMoveAndClick('searchBtn');
 
     const result = await lookupKnowledge(query);
+    const resolvedTopic = result.subject || parsed.subject || query;
+    const sameTopic =
+      this.topicContext.topic &&
+      this.topicContext.topic.toLowerCase() === resolvedTopic.toLowerCase();
+    this.topicContext = {
+      topic: resolvedTopic,
+      kind: 'knowledge',
+      shownImageUrls: sameTopic ? this.topicContext.shownImageUrls : [],
+      imagePage: sameTopic ? this.topicContext.imagePage : 0,
+    };
     this.browser.setKnowledgeResult(result);
     this.emit('browser', this.browser.getSnapshot());
     this.state.activity = 'reading';

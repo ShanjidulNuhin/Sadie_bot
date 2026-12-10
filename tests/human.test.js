@@ -283,3 +283,50 @@ test('HumanStateEngine does not proactively search or answer without user input 
   state.boredom = 0.9;
   assert.equal(state.shouldActProactively(), null);
 });
+
+test('HumanAgent keeps topic continuity for "give me more image" and follow-up conversation', async () => {
+  const agent = new HumanAgent();
+
+  // 1. User asks for Sadie Sink images
+  const first = await agent.receiveUserMessage('give me sadie sink images');
+  assert.equal(first.plan.actions[0]?.type, 'fetch_image');
+  assert.equal(first.plan.actions[0]?.query.toLowerCase(), 'sadie sink');
+  await agent.actionQueue;
+
+  const firstImgMsg = [...agent.chatHistory].reverse().find((m) => Array.isArray(m.images) && m.images.length > 0);
+  assert.ok(firstImgMsg);
+  const firstUrl = firstImgMsg.images[0].url;
+
+  // 2. User asks "give me more image" -> keeps "sadie sink" (not "more") and returns a non-duplicate HD image
+  const more = await agent.receiveUserMessage('give me more image');
+  assert.equal(more.plan.actions[0]?.type, 'fetch_image');
+  assert.equal(more.plan.actions[0]?.query.toLowerCase(), 'sadie sink');
+  assert.equal(more.plan.actions[0]?.isMore, true);
+  await agent.actionQueue;
+
+  const secondImgMsg = [...agent.chatHistory].reverse().find((m) => Array.isArray(m.images) && m.images.length > 0);
+  assert.ok(secondImgMsg);
+  assert.notEqual(secondImgMsg.images[0].url, firstUrl, 'More images should not repeat previously shown URL');
+
+  // 3. Pronoun follow-up "what about her movies?" resolves to "sadie sink"
+  const brain = new BrainAdapter();
+  const followUpPlan = brain.heuristicPlan({
+    userMessage: 'her movies',
+    stateSnapshot: agent.state.getSnapshot(),
+    memories: { episodic: [], semantic: [] },
+    topicContext: agent.topicContext,
+  });
+  assert.equal(followUpPlan.actions[0]?.type, 'lookup_knowledge');
+  assert.ok(followUpPlan.actions[0]?.query.toLowerCase().includes('sadie sink'));
+
+  // 4. Casual follow-up stays on the same topic ("sadie sink")
+  const casualSameTopic = brain.heuristicPlan({
+    userMessage: 'yeah she is awesome',
+    stateSnapshot: agent.state.getSnapshot(),
+    memories: { episodic: [], semantic: [] },
+    topicContext: agent.topicContext,
+  });
+  assert.ok(casualSameTopic.reply.toLowerCase().includes('sadie sink'));
+
+  agent.stopLoop();
+});
