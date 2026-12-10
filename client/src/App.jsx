@@ -90,6 +90,9 @@ export default function App() {
   });
 
   const chatEndRef = useRef(null);
+  const chatListRef = useRef(null);
+  const isNearBottomRef = useRef(true);
+  const lastSeenMsgIdRef = useRef(null);
   const lastSpokenIdRef = useRef(null);
   const recognitionRef = useRef(null);
 
@@ -172,14 +175,29 @@ export default function App() {
     window.speechSynthesis.speak(utter);
   };
 
-  // Scroll chat to bottom & speak new human messages if voice enabled
+  const handleChatScroll = () => {
+    const el = chatListRef.current;
+    if (!el) return;
+    const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+    isNearBottomRef.current = distanceFromBottom < 80;
+  };
+
+  // Scroll chat to bottom ONLY when a new message arrives and user is near bottom (or sent it),
+  // and speak new human messages if voice enabled
   useEffect(() => {
-    chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
     const chat = snapshot?.chat || [];
     const last = chat[chat.length - 1];
+    if (!last) return;
+
+    if (last.id !== lastSeenMsgIdRef.current) {
+      lastSeenMsgIdRef.current = last.id;
+      if (last.sender === 'user' || isNearBottomRef.current) {
+        chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+      }
+    }
+
     if (
       voiceEnabled &&
-      last &&
       last.sender === 'human' &&
       last.id !== lastSpokenIdRef.current
     ) {
@@ -603,7 +621,7 @@ export default function App() {
 
             {rightTab === 'chat' && (
               <>
-                <div className="chat-list">
+                <div className="chat-list" ref={chatListRef} onScroll={handleChatScroll}>
                   {(snapshot?.chat || []).map((m) => (
                     <div key={m.id} className={`chat-bubble ${m.sender}`}>
                       <div>{m.text}</div>
