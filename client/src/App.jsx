@@ -27,8 +27,8 @@ import Avatar from './components/Avatar.jsx';
 import BrowserViewport from './components/BrowserViewport.jsx';
 
 const QUICK_TASKS = [
-  'Research diabetic retinopathy detection',
-  'Find papers on transformer medical imaging',
+  'research paper',
+  'search latest AI news',
   'Add a task: Compare baseline accuracies',
   'How are you feeling right now?',
   'Take a rest break',
@@ -599,7 +599,27 @@ export default function App() {
                   <div ref={chatEndRef} />
                 </div>
 
-                {snapshot?.pendingResearch ? (
+                {snapshot?.researchDialog?.step === 'confirm_help' ? (
+                  <div className="quick-prompts" style={{ alignItems: 'center' }}>
+                    <span style={{ fontSize: 11, color: '#a5f3fc', fontWeight: 600, marginRight: 4 }}>
+                      Research help?
+                    </span>
+                    <button
+                      className="quick-chip"
+                      style={{ borderColor: '#10b981', color: '#6ee7b7', fontWeight: 700 }}
+                      onClick={() => sendMessage('yes')}
+                    >
+                      Yes
+                    </button>
+                    <button
+                      className="quick-chip"
+                      style={{ borderColor: '#ef4444', color: '#fca5a5', fontWeight: 700 }}
+                      onClick={() => sendMessage('no')}
+                    >
+                      No
+                    </button>
+                  </div>
+                ) : snapshot?.pendingResearch ? (
                   <div className="quick-prompts" style={{ alignItems: 'center' }}>
                     <span style={{ fontSize: 11, color: '#a5f3fc', fontWeight: 600, marginRight: 4 }}>
                       Papers (1-10):
@@ -636,9 +656,13 @@ export default function App() {
                     value={inputText}
                     onChange={(e) => setInputText(e.target.value)}
                     placeholder={
-                      snapshot?.pendingResearch
+                      snapshot?.researchDialog?.step === 'confirm_help'
+                        ? 'Type Yes or No...'
+                        : snapshot?.researchDialog?.step === 'awaiting_topic'
+                        ? 'Enter your research topic...'
+                        : snapshot?.pendingResearch
                         ? 'Enter number of papers (1 - 10)...'
-                        : 'Talk or give a browser task...'
+                        : 'Talk, search Google, or say "research paper"...'
                     }
                   />
                   <button

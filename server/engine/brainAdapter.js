@@ -167,30 +167,30 @@ Respond ONLY with valid JSON matching:
     // Mood-flavored prefixes
     const moodTone =
       mood === 'tired' || mood === 'sleepy'
-        ? "I'm feeling a bit drained right now, so I'll move at a steady pace. "
+        ? "I'm a little sleepy right now, so excuse me if I take an extra second — "
         : mood === 'excited'
-        ? "Ooh, I'm really energized right now! "
+        ? 'I am super energized today! '
         : mood === 'frustrated'
-        ? "Whew, shaking off a little frustration, but I've got you. "
+        ? 'Okay, taking a deep breath — '
         : '';
 
     // 1. Sleep / Rest commands
     if (/\b(rest|sleep|take a break|nap|coffee break)\b/.test(lower)) {
       return {
         thought: `My energy is at ${energyPct}%. Stepping back for a breather sounds genuinely nice.`,
-        reply: `${moodTone}Good idea — I'll take a short rest break to recharge my focus and unwind a bit.`,
+        reply: `${moodTone}Good call — I'll step away for a quick breather to recharge and stretch a bit.`,
         actions: [{ type: 'take_rest' }],
       };
     }
 
     // 2. Status / feeling / memory questions
-    if (/\b(how are you|how do you feel|what's your mood|energy|tired|remember)\b/.test(lower)) {
+    if (/\b(how are you|how do you feel|what's your mood|are you tired|remember)\b/.test(lower)) {
       const recentMem = memories.episodic[0]?.summary;
-      const memoryLine = recentMem ? ` Earlier I remember: "${recentMem}"` : '';
-      const nameLine = userNameFact ? ` (${userNameFact.value})` : '';
+      const memoryLine = recentMem ? ` Earlier I remember: "${recentMem}".` : '';
+      const nameLine = userNameFact ? ` Good talking to you again!` : '';
       return {
         thought: `Checking in with myself: ${mood}, ${energyPct}% energy during ${time.phase}.`,
-        reply: `Honestly, I'm feeling ${mood} right now — energy is around ${energyPct}% and focus is ${Math.round(drives.focus * 100)}% (${time.formatted}).${nameLine}${memoryLine}`,
+        reply: `I'm doing pretty well — feeling ${mood} right now, with about ${energyPct}% energy and ${Math.round(drives.focus * 100)}% focus.${nameLine}${memoryLine}`,
         actions: [],
       };
     }
@@ -202,7 +202,7 @@ Respond ONLY with valid JSON matching:
       const taskText = taskMatch[1].trim().replace(/[.!?]+$/, '');
       return {
         thought: `Let me head over to my Task Board and type "${taskText}" down before I forget.`,
-        reply: `${moodTone}Sure thing! I'll switch to the Task Board and add "${taskText}" to our list.`,
+        reply: `${moodTone}Got it! Let me hop over to the Task Board and add "${taskText}" for you.`,
         actions: [{ type: 'add_task', text: taskText }],
       };
     }
@@ -213,7 +213,7 @@ Respond ONLY with valid JSON matching:
       const content = noteMatch[1].trim();
       return {
         thought: 'Opening Notes so I can jot this down neatly.',
-        reply: `${moodTone}Got it — heading over to Notes to write that down for you.`,
+        reply: `${moodTone}Sure thing, I'll open Notes and write that down right away.`,
         actions: [
           {
             type: 'write_note',
@@ -229,43 +229,117 @@ Respond ONLY with valid JSON matching:
       const entry = `Feeling ${mood} at ${time.formatted} (${energyPct}% energy). Chatting with my human partner about: "${text.slice(0, 80)}".`;
       return {
         thought: 'Opening my Journal tab to put my current headspace into words.',
-        reply: `${moodTone}I'll open my Journal and record a quick reflection on how things are going.`,
+        reply: `${moodTone}Sounds peaceful — I'll write a quick thought in my Journal.`,
         actions: [{ type: 'write_journal', text: entry }],
       };
     }
 
-    // 6. Academic Research -> Ask user how many papers to review (1-10)
-    const researchMatch =
-      text.match(/(?:research|search|look up|find out about|read about|browse|find papers on|papers on|google scholar|literature review on|survey on)\s+(.+)/i);
-    if (researchMatch) {
-      let topic = researchMatch[1]
+    // 6a. Vague "research paper" / "help with research" (no specific topic yet)
+    if (
+      /^(?:i\s+(?:want|need)\s+(?:to\s+)?|can\s+you\s+|please\s+)?(?:help\s+(?:me\s+)?(?:with|for)\s+)?research(?:\s+papers?)?[.!?]*$/i.test(
+        text
+      ) ||
+      /^(?:research\s+papers?)[.!?]*$/i.test(text)
+    ) {
+      return {
+        confirmResearchHelp: true,
+        thought: 'User mentioned research paper without a topic yet. Asking if they want research help.',
+        reply: 'Do you want me to help you for research?',
+        actions: [],
+      };
+    }
+
+    // 6b. Academic Research with a specific topic -> Ask how many papers (1-10)
+    const academicResearchMatch = text.match(
+      /(?:research(?:\s+papers?)?|find\s+papers\s+(?:on|about|for)|papers\s+(?:on|about|for)|google\s+scholar(?:\s+for)?|literature\s+review\s+(?:on|about)|survey\s+(?:on|about))\s+(.+)/i
+    );
+    if (academicResearchMatch) {
+      let topic = academicResearchMatch[1]
         .replace(/^(?:for|about|on)\s+/i, '')
         .replace(/\b(and (?:write|save|summarize).*)$/i, '')
         .trim()
         .replace(/[.!?]+$/, '');
-      if (!topic) topic = 'modern solar panels';
-
+      if (topic && !/^(paper|papers)$/i.test(topic)) {
+        return {
+          askResearchTopic: topic,
+          thought: `User wants to research "${topic}". Asking how many papers (1-10) to review first.`,
+          reply: `Sure! For "${topic}", how many papers you want me to review? (Minimum 1, maximum 10)`,
+          actions: [],
+        };
+      }
       return {
-        askResearchTopic: topic,
-        thought: `User wants to research "${topic}". Asking how many papers (1-10) to review first.`,
-        reply: `How many papers you want me to review? (Minimum 1, maximum 10)`,
+        confirmResearchHelp: true,
+        thought: 'User asked about research papers without specifying a topic.',
+        reply: 'Do you want me to help you for research?',
         actions: [],
       };
     }
 
-    // 7. General friendly conversation
-    const greeting = /\b(hi|hello|hey|morning|evening)\b/.test(lower);
-    if (greeting) {
+    // 7. General manual Google search for random words / everyday queries
+    const googleMatch = text.match(/^(?:search(?:\s+in\s+google|\s+on\s+google|\s+google)?|google|look\s+up|find)\s+(.+)/i);
+    if (googleMatch) {
+      const query = googleMatch[1]
+        .replace(/^(?:for|about|on)\s+/i, '')
+        .replace(/\b(?:in|on)\s+google$/i, '')
+        .trim()
+        .replace(/[.!?]+$/, '');
+      if (query) {
+        return {
+          thought: `User wants me to manually search Google for "${query}".`,
+          reply: `${moodTone}On it! Let me type "${query}" into the browser and pull up Google search for you.`,
+          actions: [{ type: 'google_search', query }],
+        };
+      }
+    }
+
+    // 8. Natural human-like conversation
+    if (/\b(hi|hello|hey|good morning|good afternoon|good evening|what'?s up|yo)\b/i.test(lower)) {
+      const greetings = [
+        `Hey! How's your day going so far?`,
+        `Hi there! Good to see you — what are we up to?`,
+        `Hey! I'm feeling ${mood} today. What's on your mind?`,
+      ];
+      const pick = greetings[Math.floor(Math.random() * greetings.length)];
       return {
-        thought: `${userNameFact ? 'Nice hearing from them again.' : 'Always good to connect.'} Mood is ${mood}.`,
-        reply: `${moodTone}Hey there! I'm ${personality.name}, feeling ${mood} with ${energyPct}% energy. Want me to research something in the browser, organize tasks, or just chat?`,
+        thought: `${userNameFact ? 'Nice hearing from them again.' : 'Friendly greeting.'} Mood is ${mood}.`,
+        reply: `${moodTone}${pick}`,
         actions: [],
       };
     }
 
+    if (/\b(thanks|thank you|thx|appreciate)\b/i.test(lower)) {
+      return {
+        thought: 'User thanked me — feeling appreciated.',
+        reply: `Anytime! Let me know whenever you want to chat, search something on Google, or dive into research papers.`,
+        actions: [],
+      };
+    }
+
+    if (/\b(who are you|what is your name|your name)\b/i.test(lower)) {
+      return {
+        thought: 'Introducing myself naturally.',
+        reply: `I'm ${personality.name}! I can chat with you naturally, search anything on Google, or help you review research papers and organize your notes.`,
+        actions: [],
+      };
+    }
+
+    if (/\b(what can you do|help me|what do you do)\b/i.test(lower)) {
+      return {
+        thought: 'Sharing what I can help with in a casual tone.',
+        reply: `We can just talk, or I can manually search Google for anything you're curious about, review research papers (1 to 10 at a time with Dataset, Accuracy, and Research Gap notes), or manage your tasks!`,
+        actions: [],
+      };
+    }
+
+    // Conversational fallback that echoes context naturally instead of robotic boilerplate
+    const replies = [
+      `Interesting — tell me a bit more about "${text.slice(0, 50)}"!`,
+      `I hear you. What made you think about "${text.slice(0, 45)}" just now?`,
+      `Gotcha! If you want me to Google "${text.slice(0, 40)}" or turn it into a research topic, just say the word — otherwise I'm all ears.`,
+    ];
     return {
-      thought: `Thinking about "${text.slice(0, 50)}" through my ${mood} lens.`,
-      reply: `${moodTone}That's a thoughtful point. Right now I'm feeling ${mood} (${energyPct}% energy) — if you want me to look something up, add a task, or write a note about "${text.slice(0, 45)}", just say the word!`,
+      thought: `Thinking about "${text.slice(0, 50)}" while feeling ${mood}.`,
+      reply: `${moodTone}${replies[Math.floor(Math.random() * replies.length)]}`,
       actions: [],
     };
   }

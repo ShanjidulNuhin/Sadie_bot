@@ -35,6 +35,7 @@ export class HumanAgent extends EventEmitter {
     this.thoughts = [];
     this.chatHistory = [];
     this.pendingResearch = null; // { topic } when awaiting paper count (1-10)
+    this.researchDialog = null;  // null | { step: 'confirm_help' | 'awaiting_topic' | 'awaiting_count', topic? }
 
     this.actionQueue = Promise.resolve();
     this.isExecuting = false;
@@ -105,6 +106,7 @@ export class HumanAgent extends EventEmitter {
       thoughts: this.thoughts.slice(0, 25),
       chat: this.chatHistory.slice(-40),
       pendingResearch: this.pendingResearch,
+      researchDialog: this.researchDialog,
     };
   }
 
@@ -121,12 +123,68 @@ export class HumanAgent extends EventEmitter {
     this.state.activity = 'thinking';
     this.broadcastState();
 
-    // If awaiting paper count (1-10) for a pending research topic
-    if (this.pendingResearch) {
-      if (/^(cancel|stop|nevermind|no)$/i.test(clean)) {
+    // Multi-turn conversational research flow
+    if (this.researchDialog?.step === 'confirm_help') {
+      if (/^(yes|yeah|yep|yup|sure|ok|okay|please|y|of course|definitely)\b/i.test(clean)) {
+        this.researchDialog = { step: 'awaiting_topic' };
+        this.state.activity = 'awake_idle';
+        const replyMsg = this.addChatMessage(
+          'human',
+          'Awesome! What research topic would you like me to look into?'
+        );
+        this.broadcastState();
+        return { reply: replyMsg, researchDialog: this.researchDialog };
+      }
+
+      if (/^(no|nope|nah|not now|n|cancel|nevermind)\b/i.test(clean)) {
+        this.researchDialog = null;
         this.pendingResearch = null;
         this.state.activity = 'awake_idle';
-        const replyMsg = this.addChatMessage('human', 'Okay, cancelled that research request.');
+        const replyMsg = this.addChatMessage('human', 'Tell me how can I help you?');
+        this.broadcastState();
+        return { reply: replyMsg, researchDialog: null };
+      }
+
+      // If they answered with something else, gently ask yes/no
+      this.state.activity = 'awake_idle';
+      const replyMsg = this.addChatMessage(
+        'human',
+        'Just let me know — yes if you want me to help you for research, or no if you need something else!'
+      );
+      this.broadcastState();
+      return { reply: replyMsg, researchDialog: this.researchDialog };
+    }
+
+    if (this.researchDialog?.step === 'awaiting_topic') {
+      if (/^(cancel|stop|nevermind|no)$/i.test(clean)) {
+        this.researchDialog = null;
+        this.pendingResearch = null;
+        this.state.activity = 'awake_idle';
+        const replyMsg = this.addChatMessage('human', 'Tell me how can I help you?');
+        this.broadcastState();
+        return { reply: replyMsg, cancelled: true };
+      }
+
+      const topic = clean.replace(/[.!?]+$/, '');
+      this.pendingResearch = { topic };
+      this.researchDialog = { step: 'awaiting_count', topic };
+      this.state.activity = 'awake_idle';
+      this.addThought(`Got research topic "${topic}". Asking how many papers (1-10) to review.`, 'reasoning');
+      const replyMsg = this.addChatMessage(
+        'human',
+        `Got it — "${topic}" sounds interesting. How many papers you want me to review? (Minimum 1, maximum 10)`
+      );
+      this.broadcastState();
+      return { reply: replyMsg, awaitingCount: true, topic };
+    }
+
+    // If awaiting paper count (1-10) for a pending research topic
+    if (this.pendingResearch || this.researchDialog?.step === 'awaiting_count') {
+      if (/^(cancel|stop|nevermind|no)$/i.test(clean)) {
+        this.pendingResearch = null;
+        this.researchDialog = null;
+        this.state.activity = 'awake_idle';
+        const replyMsg = this.addChatMessage('human', 'Okay, no problem. Tell me how can I help you?');
         this.broadcastState();
         return { reply: replyMsg, cancelled: true };
       }
@@ -153,8 +211,9 @@ export class HumanAgent extends EventEmitter {
         return { reply: replyMsg, awaitingCount: true };
       }
 
-      const { topic } = this.pendingResearch;
+      const topic = this.pendingResearch?.topic || this.researchDialog?.topic;
       this.pendingResearch = null;
+      this.researchDialog = null;
       this.addThought(`Starting search on "${topic}" to review ${count} unreviewed paper(s).`, 'reasoning');
       const replyMsg = this.addChatMessage(
         'human',
@@ -181,8 +240,11 @@ export class HumanAgent extends EventEmitter {
 
     this.addThought(plan.thought, 'reasoning');
 
-    if (plan.askResearchTopic) {
+    if (plan.confirmResearchHelp) {
+      this.researchDialog = { step: 'confirm_help' };
+    } else if (plan.askResearchTopic) {
       this.pendingResearch = { topic: plan.askResearchTopic };
+      this.researchDialog = { step: 'awaiting_count', topic: plan.askResearchTopic };
     }
 
     // Simulate natural human reading/formulation pause before replying
@@ -253,6 +315,9 @@ export class HumanAgent extends EventEmitter {
 
   async executeSingleAction(action) {
     switch (action.type) {
+      case 'google_search':
+        await this.actGoogleSearch(action.query || 'weather today');
+        break;
       case 'search_and_read':
         await this.actSearchAndRead(action.query || 'solar panels', {
           paperCount: action.paperCount || 1,
@@ -330,6 +395,34 @@ export class HumanAgent extends EventEmitter {
       this.browser.applyKeystroke(step);
       this.emit('browser', this.browser.getSnapshot());
     }
+  }
+
+  async actGoogleSearch(query) {
+    this.addThought(`Opening browser to search Google for "${query}".`, 'action');
+    await this.humanMoveAndClick('tab:tab-1');
+    if (this.browser.getActiveTab().url.startsWith('browser://article/')) {
+      await this.humanMoveAndClick('backToSearch');
+    }
+
+    await this.humanType('searchInput', query);
+    await sleep(180 + Math.random() * 140);
+    await this.humanMoveAndClick('searchBtn');
+
+    this.browser.setGoogleSearchResults(query);
+    this.emit('browser', this.browser.getSnapshot());
+    this.state.activity = 'reading';
+    this.broadcastState();
+    await sleep(500);
+
+    const first = this.browser.searchResults[0];
+    if (first) {
+      await this.humanMoveAndClick(`result:${first.id}`);
+    }
+    this.addChatMessage(
+      'human',
+      `I searched Google for "${query}". You can click "Open Paper Site ↗" or "Google Web Search ↗" in the browser viewport to open it directly on Google!`
+    );
+    this.broadcastState();
   }
 
   async actSearchAndRead(query, { paperCount = 1, saveStructuredNotes = true } = {}) {
@@ -437,6 +530,7 @@ export class HumanAgent extends EventEmitter {
     if (!clean) return null;
     this.state.applyEvent('user_message', 1);
     this.pendingResearch = { topic: clean };
+    this.researchDialog = { step: 'awaiting_count', topic: clean };
     this.addChatMessage('user', `Research topic: ${clean}`);
     this.addThought(`User added research topic "${clean}". Waiting for paper count (1-10).`, 'reasoning');
     const promptMsg = this.addChatMessage(

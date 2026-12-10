@@ -492,6 +492,46 @@ export class VirtualBrowser {
     }));
   }
 
+  setGoogleSearchResults(query) {
+    const q = String(query || '').trim();
+    const encoded = encodeURIComponent(q);
+    const googleUrl = `https://www.google.com/search?q=${encoded}`;
+    this.searchQuery = q;
+    this.portalLinks = [
+      { name: 'Google Web Search', url: googleUrl },
+      ...buildResearchPortalLinks(q),
+    ];
+    this.researchStatus = `Google Search for "${q}"`;
+    this.searchResults = [
+      {
+        id: `google-${Date.now().toString(36)}`,
+        title: `Google Search: "${q}"`,
+        domain: 'google.com',
+        source: 'Google Search',
+        year: new Date().getFullYear(),
+        url: googleUrl,
+        scholarUrl: `https://scholar.google.com/scholar?q=${encoded}`,
+        summary: `Direct Google web search results for "${q}". Click "Open Paper ↗" or the link inside to open Google in your browser.`,
+        paragraphs: [
+          `Query searched on Google: "${q}".`,
+          `Direct Google link: ${googleUrl}`,
+        ],
+      },
+      {
+        id: `wiki-${Date.now().toString(36)}`,
+        title: `Wikipedia / Encyclopedia Overview: ${q}`,
+        domain: 'en.wikipedia.org',
+        source: 'Wikipedia Search',
+        url: `https://en.wikipedia.org/w/index.php?search=${encoded}`,
+        scholarUrl: `https://scholar.google.com/scholar?q=${encoded}`,
+        summary: `General reference overview and background articles related to "${q}".`,
+        paragraphs: [
+          `Reference search for "${q}" on Wikipedia and Google.`,
+        ],
+      },
+    ];
+  }
+
   deleteNote(id) {
     const before = this.notes.length;
     this.notes = this.notes.filter((n) => n.id !== id);

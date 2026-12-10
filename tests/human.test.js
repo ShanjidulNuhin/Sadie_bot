@@ -182,3 +182,32 @@ test('HumanAgent starts with empty chat and enforces 1-10 paper count + skips al
 
   agent.stopLoop();
 });
+
+test('HumanAgent handles conversational research-paper confirm flow and manual Google search', async () => {
+  const agent = new HumanAgent();
+
+  // 1. User says "research paper" -> asks if they want research help
+  const askHelp = await agent.receiveUserMessage('research paper');
+  assert.equal(askHelp.reply.text, 'Do you want me to help you for research?');
+
+  // 2. If user says "no" -> asks how it can help
+  const sayNo = await agent.receiveUserMessage('no');
+  assert.equal(sayNo.reply.text, 'Tell me how can I help you?');
+
+  // 3. If user says "research paper" then "yes" -> asks for topic -> then asks paper count
+  await agent.receiveUserMessage('research paper');
+  const sayYes = await agent.receiveUserMessage('yes');
+  assert.ok(sayYes.reply.text.toLowerCase().includes('topic'));
+  const giveTopic = await agent.receiveUserMessage('brain tumor MRI');
+  assert.equal(giveTopic.awaitingCount, true);
+  assert.ok(giveTopic.reply.text.includes('How many papers you want me to review?'));
+  await agent.receiveUserMessage('cancel');
+
+  // 4. Random search -> manually searches Google
+  const googleRes = await agent.receiveUserMessage('search random pizza recipe');
+  assert.ok(googleRes.plan.actions.some((a) => a.type === 'google_search'));
+  await agent.actionQueue;
+  assert.ok(agent.browser.searchResults[0].url.includes('google.com/search?q='));
+
+  agent.stopLoop();
+});
