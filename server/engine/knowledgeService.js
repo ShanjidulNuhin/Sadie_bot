@@ -3,8 +3,9 @@
  *
  * Collects answers across multiple open public websites:
  *   - Weather: Open-Meteo + wttr.in
- *   - Facts & Lists: Wikipedia + DuckDuckGo Instant Answer + DuckDuckGo Web Snippets
- *   - Summarizes general answers concisely into 1-2 lines (while keeping full lists when requested).
+ *   - Facts, Recommendations & Lists: Wikipedia + DuckDuckGo Instant Answer + DuckDuckGo Web Snippets
+ *   - Respects requested item count (e.g. "give me 10 bangladesh location", "suggest me 10 best horror movies");
+ *     defaults to 1 when no number is mentioned.
  */
 
 const WMO_WEATHER_CODES = {
@@ -59,6 +60,38 @@ async function fetchTextWithTimeout(url, timeoutMs = 4500) {
   }
 }
 
+export function extractRequestedCount(text, defaultCount = 1) {
+  const str = String(text || '').trim();
+  const leadMatch = str.match(
+    /\b(?:give\s+me|show\s+me|send\s+me|suggest\s+(?:me\s+)?|recommend\s+(?:me\s+)?|tell\s+me|find\s+(?:me\s+)?|get\s+(?:me\s+)?|list|top|best)\s+(\d{1,2})\b/i
+  );
+  if (leadMatch) {
+    return {
+      count: Math.max(1, Math.min(25, parseInt(leadMatch[1], 10))),
+      explicit: true,
+    };
+  }
+
+  const nounMatch = str.match(
+    /\b(\d{1,2})\s+(?:[a-z]+\s+){0,3}(?:images?|photos?|pictures?|pics?|wallpapers?|locations?|places?|spots?|destinations?|cities|countries|movies?|films?|shows?|series|songs?|albums?|books?|novels?|things?|items?|ideas?|facts?|examples?|tips?|reasons?|restaurants?|hotels?|attractions?|foods?|recipes?)\b/i
+  );
+  if (nounMatch) {
+    return {
+      count: Math.max(1, Math.min(25, parseInt(nounMatch[1], 10))),
+      explicit: true,
+    };
+  }
+
+  return { count: defaultCount, explicit: false };
+}
+
+function normalizeCommonTypos(text) {
+  return String(text || '')
+    .replace(/\b(heooro|horor|horro|hororr)\b/gi, 'horror')
+    .replace(/\b(locaton|loaction|locatoin)\b/gi, 'location')
+    .replace(/\b(movis|moives|moveis)\b/gi, 'movies');
+}
+
 export function formatToTwoLines(text, maxSentences = 2) {
   const clean = String(text || '').replace(/\s+/g, ' ').trim();
   if (!clean) return '';
@@ -69,8 +102,9 @@ export function formatToTwoLines(text, maxSentences = 2) {
 
 export function parseWeatherLocation(rawText) {
   const text = String(rawText || '').trim();
-  // e.g. "What is the weather in dhaka today?" -> "dhaka"
-  const inMatch = text.match(/\b(?:in|at|for|of)\s+([a-zA-Z\s,'-]{2,40}?)(?:\s+(?:today|tomorrow|now|tonight|this week|currently|right now))?[?.!]*$/i);
+  const inMatch = text.match(
+    /\b(?:in|at|for|of)\s+([a-zA-Z\s,'-]{2,40}?)(?:\s+(?:today|tomorrow|now|tonight|this week|currently|right now))?[?.!]*$/i
+  );
   if (inMatch) {
     return inMatch[1].replace(/\b(?:today|now|weather|forecast)\b/gi, '').trim();
   }
@@ -86,12 +120,15 @@ export function parseWeatherLocation(rawText) {
 }
 
 export function parseKnowledgeQuery(rawText) {
-  const text = String(rawText || '').trim();
+  const text = normalizeCommonTypos(String(rawText || '').trim());
   const lower = text.toLowerCase();
+  const { count, explicit } = extractRequestedCount(text, 1);
 
   let aspect = 'summary';
   if (/\b(weather|temperature|forecast|humidity|raining)\b/i.test(lower)) {
     aspect = 'weather';
+  } else if (/\b(locations?|places?|spots?|destinations?|attractions?|cities|tourist)\b/i.test(lower)) {
+    aspect = 'places';
   } else if (/\b(movies?|films?|filmography|tv shows?|series|acted in)\b/i.test(lower)) {
     aspect = 'movies';
   } else if (/\b(songs?|albums?|music|discography)\b/i.test(lower)) {
@@ -100,34 +137,37 @@ export function parseKnowledgeQuery(rawText) {
     aspect = 'books';
   } else if (/\b(awards?|nominations?)\b/i.test(lower)) {
     aspect = 'awards';
+  } else if (explicit || /\b(suggest|recommend|list|top|best)\b/i.test(lower)) {
+    aspect = 'list';
   }
 
   if (aspect === 'weather') {
     const city = parseWeatherLocation(text) || 'Dhaka';
-    return { raw: text, subject: city, aspect: 'weather' };
+    return { raw: text, subject: city, aspect: 'weather', count: 1 };
   }
 
-  // Strip conversational lead-ins and aspect words to isolate the subject/entity
+  // Strip conversational lead-ins, counts, and filler words to isolate the core topic
   let subject = text
     .replace(/^(?:please\s+|can\s+you\s+|could\s+you\s+|would\s+you\s+)?/i, '')
     .replace(
-      /^(?:give\s*\/\s*tell\s+me|give\s+me|tell\s+me|show\s+me|what\s+are|what\s+is|who\s+is|who\s+was|where\s+is|when\s+was|when\s+did|how\s+many|how\s+much|list\s+of|find\s+me|get\s+me)\s+/i,
+      /^(?:give\s*\/\s*tell\s+me|give\s+me|tell\s+me|show\s+me|suggest\s+(?:me\s+)?|recommend\s+(?:me\s+)?|what\s+are|what\s+is|who\s+is|who\s+was|where\s+is|when\s+was|when\s+did|how\s+many|how\s+much|list\s+of|find\s+(?:me\s+)?|get\s+(?:me\s+)?)\s+/i,
       ''
     )
-    .replace(/^(?:the|a|an|some|all)\s+/i, '')
+    .replace(/\b\d{1,2}\b/g, ' ')
+    .replace(/^(?:the|a|an|some|all|best|top|good|great|famous|popular)\s+/i, '')
     .replace(
-      /\b(?:movie\s+list|film\s+list|movies?|films?|filmography|tv\s+shows?|songs?|albums?|discography|books?|novels?|awards?|list|biography|history|details|info|information)\s+(?:of|for|about|by)\s+/i,
+      /\b(?:movie\s+list|film\s+list|movies?|films?|filmography|tv\s+shows?|songs?|albums?|discography|books?|novels?|awards?|locations?|places?|list|biography|history|details|info|information)\s+(?:of|for|about|by|in)\s+/i,
       ''
     )
     .replace(/\b(?:of|for|about|by)\s+(?:movie\s+list|movies?|films?|filmography)\b/i, '')
-    .replace(/\b(?:movie\s+list|movies?|films?|filmography|songs?|books?|list)\b$/i, '')
+    .replace(/\b(?:movie\s+list|filmography|locations?|places?|list)\b$/i, '')
     .replace(/\s+/g, ' ')
     .trim()
     .replace(/[.!?]+$/, '');
 
   if (!subject) subject = text.replace(/[.!?]+$/, '').trim();
 
-  return { raw: text, subject, aspect };
+  return { raw: text, subject, aspect, count };
 }
 
 function stripHtmlTags(html) {
@@ -145,7 +185,7 @@ function stripHtmlTags(html) {
     .trim();
 }
 
-function extractItemsFromSectionHtml(html, maxItems = 15) {
+function extractItemsFromSectionHtml(html, maxItems = 25) {
   const items = [];
 
   const rowRegex = /<tr[^>]*>([\s\S]*?)<\/tr>/gi;
@@ -166,12 +206,12 @@ function extractItemsFromSectionHtml(html, maxItems = 15) {
     if (items.length >= maxItems) break;
   }
 
-  if (items.length < 3) {
+  if (items.length < maxItems) {
     const liRegex = /<li[^>]*>([\s\S]*?)<\/li>/gi;
     let liMatch;
     while ((liMatch = liRegex.exec(html)) !== null) {
       const cleaned = stripHtmlTags(liMatch[1]);
-      if (cleaned && cleaned.length > 3 && !/^edit$/i.test(cleaned)) {
+      if (cleaned && cleaned.length > 3 && !/^(edit|v|t|e|\^)$/i.test(cleaned)) {
         items.push(cleaned);
       }
       if (items.length >= maxItems) break;
@@ -290,12 +330,29 @@ async function lookupWeather(city, rawQuery) {
   };
 }
 
-async function queryWikipedia(subject, aspect) {
+async function queryWikipedia(subject, aspect, count = 1) {
+  // Build tailored search terms for place lists or genre lists
+  let searchTerm = subject;
+  if (aspect === 'places') {
+    searchTerm = `List of tourist attractions in ${subject}`;
+  } else if (aspect === 'movies' && /\b(horror|action|comedy|sci-fi|thriller|drama|romance|animated)\b/i.test(subject)) {
+    searchTerm = `List of ${subject}`;
+  }
+
   const searchUrl =
     `https://en.wikipedia.org/w/api.php?action=query&list=search` +
-    `&srsearch=${encodeURIComponent(subject)}&srlimit=3&format=json&origin=*`;
-  const searchData = await fetchJsonWithTimeout(searchUrl);
-  const topHit = searchData?.query?.search?.[0];
+    `&srsearch=${encodeURIComponent(searchTerm)}&srlimit=3&format=json&origin=*`;
+  let searchData = await fetchJsonWithTimeout(searchUrl);
+  let topHit = searchData?.query?.search?.[0];
+
+  // Fallback to base subject if list-prefixed search had no hits
+  if (!topHit?.title && searchTerm !== subject) {
+    const fallbackUrl =
+      `https://en.wikipedia.org/w/api.php?action=query&list=search` +
+      `&srsearch=${encodeURIComponent(subject)}&srlimit=3&format=json&origin=*`;
+    searchData = await fetchJsonWithTimeout(fallbackUrl);
+    topHit = searchData?.query?.search?.[0];
+  }
   if (!topHit?.title) return null;
 
   const pageTitle = topHit.title;
@@ -310,7 +367,7 @@ async function queryWikipedia(subject, aspect) {
 
   let listItems = [];
   let matchedSectionTitle = '';
-  if (aspect !== 'summary') {
+  if (aspect !== 'summary' || count > 1) {
     const secUrl =
       `https://en.wikipedia.org/w/api.php?action=parse&page=${encodeURIComponent(pageTitle)}` +
       `&prop=sections&format=json&origin=*`;
@@ -318,13 +375,18 @@ async function queryWikipedia(subject, aspect) {
     const sections = secData?.parse?.sections || [];
 
     const aspectMatchers = {
-      movies: /\b(filmography|film|television|movies|selected works)\b/i,
+      movies: /\b(filmography|film|television|movies|selected works|notable|examples|history)\b/i,
+      places: /\b(attractions|landmarks|places|locations|destinations|cities|divisions|districts|sites|unesco|nature|beaches)\b/i,
       music: /\b(discography|albums|singles|songs)\b/i,
       books: /\b(bibliography|books|works|publications)\b/i,
       awards: /\b(awards|nominations|accolades)\b/i,
+      list: /\b(list|examples|notable|types|divisions|cities)\b/i,
     };
     const re = aspectMatchers[aspect];
-    const targetSections = sections.filter((s) => re && re.test(s.line)).slice(0, 3);
+    let targetSections = re ? sections.filter((s) => re.test(s.line)).slice(0, 4) : [];
+    if (targetSections.length === 0 && count > 1) {
+      targetSections = sections.filter((s) => !/\b(see also|references|external links|notes|bibliography)\b/i.test(s.line)).slice(0, 3);
+    }
 
     for (const sec of targetSections) {
       const secHtmlUrl =
@@ -332,14 +394,14 @@ async function queryWikipedia(subject, aspect) {
         `&section=${encodeURIComponent(sec.index)}&prop=text&format=json&origin=*`;
       const secHtmlData = await fetchJsonWithTimeout(secHtmlUrl);
       const html = secHtmlData?.parse?.text?.['*'] || '';
-      const extracted = extractItemsFromSectionHtml(html, 14);
+      const extracted = extractItemsFromSectionHtml(html, Math.max(count + 5, 15));
       if (extracted.length > 0) {
         if (!matchedSectionTitle) matchedSectionTitle = sec.line;
         listItems.push(...extracted);
       }
-      if (listItems.length >= 15) break;
+      if (listItems.length >= count) break;
     }
-    listItems = [...new Set(listItems)].slice(0, 15);
+    listItems = [...new Set(listItems)].slice(0, count);
   }
 
   return {
@@ -352,14 +414,14 @@ async function queryWikipedia(subject, aspect) {
   };
 }
 
-async function queryDuckDuckGo(query) {
+async function queryDuckDuckGo(query, count = 1) {
   const url = `https://api.duckduckgo.com/?q=${encodeURIComponent(query)}&format=json&no_html=1&skip_disambig=1`;
   const data = await fetchJsonWithTimeout(url);
   const abstract = data?.AbstractText || '';
   const related = (data?.RelatedTopics || [])
     .map((r) => r.Text)
     .filter(Boolean)
-    .slice(0, 6);
+    .slice(0, count);
   if (!abstract && related.length === 0) return null;
   return {
     title: data?.Heading || query,
@@ -370,28 +432,42 @@ async function queryDuckDuckGo(query) {
   };
 }
 
-async function queryWebSnippets(query) {
+async function queryWebSnippets(query, count = 1) {
   const url = `https://html.duckduckgo.com/html/?q=${encodeURIComponent(query)}`;
   const html = await fetchTextWithTimeout(url);
+  const titles = [];
   const snippets = [];
+
+  const titleRegex = /class="result__a"[^>]*>([\s\S]*?)<\/a>/gi;
+  let tm;
+  while ((tm = titleRegex.exec(html)) !== null) {
+    const clean = stripHtmlTags(tm[1]);
+    if (clean && clean.length > 3) titles.push(clean);
+    if (titles.length >= Math.max(count, 5)) break;
+  }
+
   const snippetRegex = /class="result__snippet"[^>]*>([\s\S]*?)<\/a>/gi;
   let m;
   while ((m = snippetRegex.exec(html)) !== null) {
     const clean = stripHtmlTags(m[1]);
     if (clean && clean.length > 20) snippets.push(clean);
-    if (snippets.length >= 3) break;
+    if (snippets.length >= Math.max(count, 5)) break;
   }
-  if (snippets.length === 0) return null;
+  if (snippets.length === 0 && titles.length === 0) return null;
   return {
     source: 'Web Search Snippets',
     url,
     summary: formatToTwoLines(snippets.slice(0, 2).join(' '), 2),
+    items: titles.slice(0, count),
   };
 }
 
-export async function lookupKnowledge(rawQuery, { useNetwork = true } = {}) {
-  const { raw, subject, aspect } = parseKnowledgeQuery(rawQuery);
-  const googleUrl = `https://www.google.com/search?q=${encodeURIComponent(raw)}`;
+export async function lookupKnowledge(rawQuery, { count: countOverride, useNetwork = true } = {}) {
+  const parsed = parseKnowledgeQuery(rawQuery);
+  const count = countOverride ? Math.max(1, Math.min(25, Number(countOverride))) : parsed.count;
+  const { raw, subject, aspect } = parsed;
+  const normalizedQuery = normalizeCommonTypos(raw);
+  const googleUrl = `https://www.google.com/search?q=${encodeURIComponent(normalizedQuery)}`;
 
   if (aspect === 'weather') {
     if (!useNetwork) {
@@ -400,6 +476,7 @@ export async function lookupKnowledge(rawQuery, { useNetwork = true } = {}) {
         query: raw,
         subject: `${subject} Weather`,
         aspect: 'weather',
+        count: 1,
         source: 'Google Search',
         url: googleUrl,
         googleUrl,
@@ -409,14 +486,14 @@ export async function lookupKnowledge(rawQuery, { useNetwork = true } = {}) {
         items: [],
       };
     }
-    return lookupWeather(subject, raw);
+    return lookupWeather(subject, normalizedQuery);
   }
 
   if (useNetwork) {
     const settled = await Promise.allSettled([
-      queryWikipedia(subject, aspect),
-      queryDuckDuckGo(raw),
-      queryWebSnippets(raw),
+      queryWikipedia(subject, aspect, count),
+      queryDuckDuckGo(normalizedQuery, count),
+      queryWebSnippets(normalizedQuery, count),
     ]);
 
     const wiki = settled[0].status === 'fulfilled' ? settled[0].value : null;
@@ -428,24 +505,31 @@ export async function lookupKnowledge(rawQuery, { useNetwork = true } = {}) {
     if (ddg) sources.push({ name: ddg.source, url: ddg.url });
     if (web) sources.push({ name: web.source, url: web.url });
 
-    // Prefer list items from Wikipedia when asking for filmography/discography/books
-    if (wiki && wiki.items.length > 0) {
+    // Merge list items if user requested multiple items or a specific list aspect
+    const mergedItems = [
+      ...(wiki?.items || []),
+      ...(ddg?.items || []),
+      ...(web?.items || []),
+    ];
+    const uniqueItems = [...new Set(mergedItems)].slice(0, count);
+
+    if ((aspect !== 'summary' || count > 1) && uniqueItems.length > 0) {
       return {
         found: true,
         query: raw,
-        subject: wiki.title,
+        subject: wiki?.title || subject,
         aspect,
+        count,
         source: sources.map((s) => s.name).join(' & '),
-        url: wiki.url,
+        url: wiki?.url || sources[0]?.url || googleUrl,
         googleUrl,
         sources,
-        summary: wiki.summary,
-        sectionTitle: wiki.sectionTitle,
-        items: wiki.items,
+        summary: wiki?.summary || '',
+        sectionTitle: wiki?.sectionTitle || (count > 1 ? `Top ${uniqueItems.length}` : ''),
+        items: uniqueItems,
       };
     }
 
-    // Otherwise synthesize a clean 1-2 line answer from the collected websites
     const bestSummary =
       ddg?.summary ||
       wiki?.summary ||
@@ -459,6 +543,7 @@ export async function lookupKnowledge(rawQuery, { useNetwork = true } = {}) {
         query: raw,
         subject: wiki?.title || ddg?.title || subject,
         aspect,
+        count,
         source: sourceNames,
         url: sources[0]?.url || googleUrl,
         googleUrl,
@@ -475,11 +560,12 @@ export async function lookupKnowledge(rawQuery, { useNetwork = true } = {}) {
     query: raw,
     subject,
     aspect,
+    count,
     source: 'Google Search',
     url: googleUrl,
     googleUrl,
     sources: [{ name: 'Google Search', url: googleUrl }],
-    summary: `I couldn't reach live websites right now, so I opened a Google Search for "${raw}" in the browser.`,
+    summary: `I couldn't reach live websites right now, so I opened a Google Search for "${normalizedQuery}" in the browser.`,
     sectionTitle: '',
     items: [],
   };

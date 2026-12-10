@@ -159,62 +159,68 @@ async function searchOpenverseImages(query, limit = 6, page = 1) {
     });
 }
 
-function buildFallbackSvgImage(query, variant = 0) {
+function buildFallbackSvgImage(query, variant = 0, count = 1) {
   const clean = String(query || 'Scene').trim();
   const isTree = /\b(tree|forest|nature|leaf|oak|pine|park|garden)\b/i.test(clean);
   const palettes = [
     ['#1e1b4b', '#312e81', '#0f766e', '#fde68a'],
     ['#0f172a', '#1e3a8a', '#0369a1', '#bae6fd'],
     ['#3b0764', '#701a75', '#be185d', '#fbcfe8'],
+    ['#064e3b', '#047857', '#0f766e', '#fef08a'],
+    ['#451a03', '#92400e', '#b45309', '#fed7aa'],
   ];
-  const [c1, c2, c3, sunColor] = palettes[variant % palettes.length];
-  const labelSuffix = variant > 0 ? ` (#${variant + 1})` : '';
 
-  const sceneSvg = isTree
-    ? `<svg xmlns="http://www.w3.org/2000/svg" width="1920" height="1080" viewBox="0 0 800 500">
-        <defs>
-          <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stop-color="#38bdf8"/>
-            <stop offset="65%" stop-color="#bae6fd"/>
-            <stop offset="100%" stop-color="#fef3c7"/>
-          </linearGradient>
-          <radialGradient id="sun" cx="50%" cy="50%" r="50%">
-            <stop offset="0%" stop-color="#fef08a"/>
-            <stop offset="100%" stop-color="#f59e0b" stop-opacity="0"/>
-          </radialGradient>
-        </defs>
-        <rect width="800" height="500" fill="url(#sky)"/>
-        <circle cx="${630 - (variant % 3) * 90}" cy="110" r="85" fill="url(#sun)"/>
-        <circle cx="${630 - (variant % 3) * 90}" cy="110" r="36" fill="#fef08a"/>
-        <path d="M0 370 Q220 330 420 365 T800 355 L800 500 L0 500 Z" fill="#15803d"/>
-        <path d="M0 405 Q260 375 540 405 T800 395 L800 500 L0 500 Z" fill="#166534"/>
-        <path d="M382 405 L388 265 L412 265 L418 405 Z" fill="#78350f"/>
-        <path d="M398 300 L355 245 L365 240 L400 285 Z" fill="#78350f"/>
-        <path d="M402 290 L448 240 L455 248 L405 305 Z" fill="#78350f"/>
-        <circle cx="400" cy="205" r="82" fill="#15803d"/>
-        <circle cx="340" cy="235" r="58" fill="#16a34a"/>
-        <circle cx="460" cy="235" r="58" fill="#16a34a"/>
-        <circle cx="400" cy="160" r="62" fill="#22c55e"/>
-        <circle cx="365" cy="195" r="46" fill="#4ade80" opacity="0.55"/>
-        <text x="24" y="476" font-family="sans-serif" font-size="18" fill="#dcfce7" opacity="0.9">${clean.replace(/[<>&"]/g, '')}${labelSuffix}</text>
-      </svg>`
-    : `<svg xmlns="http://www.w3.org/2000/svg" width="1920" height="1080" viewBox="0 0 800 500">
-        <defs>
-          <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
-            <stop offset="0%" stop-color="${c1}"/>
-            <stop offset="50%" stop-color="${c2}"/>
-            <stop offset="100%" stop-color="${c3}"/>
-          </linearGradient>
-        </defs>
-        <rect width="800" height="500" fill="url(#bg)"/>
-        <circle cx="${580 - (variant % 3) * 110}" cy="140" r="75" fill="${sunColor}" opacity="0.85"/>
-        <path d="M0 360 L190 220 L360 330 L530 190 L800 370 L800 500 L0 500 Z" fill="#0f172a" opacity="0.65"/>
-        <text x="400" y="455" text-anchor="middle" font-family="sans-serif" font-size="22" fill="#e0e7ff">${clean.replace(/[<>&"]/g, '')}${labelSuffix}</text>
-      </svg>`;
+  const total = Math.max(1, Math.min(25, Number(count) || 1));
+  const out = [];
+  for (let i = 0; i < total; i++) {
+    const idx = variant * total + i;
+    const [c1, c2, c3, sunColor] = palettes[idx % palettes.length];
+    const labelSuffix = idx > 0 ? ` (#${idx + 1})` : '';
 
-  const dataUri = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(sceneSvg)}`;
-  return [
-    {
+    const sceneSvg = isTree
+      ? `<svg xmlns="http://www.w3.org/2000/svg" width="1920" height="1080" viewBox="0 0 800 500">
+          <defs>
+            <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stop-color="#38bdf8"/>
+              <stop offset="65%" stop-color="#bae6fd"/>
+              <stop offset="100%" stop-color="#fef3c7"/>
+            </linearGradient>
+            <radialGradient id="sun" cx="50%" cy="50%" r="50%">
+              <stop offset="0%" stop-color="#fef08a"/>
+              <stop offset="100%" stop-color="#f59e0b" stop-opacity="0"/>
+            </radialGradient>
+          </defs>
+          <rect width="800" height="500" fill="url(#sky)"/>
+          <circle cx="${630 - (idx % 5) * 65}" cy="110" r="85" fill="url(#sun)"/>
+          <circle cx="${630 - (idx % 5) * 65}" cy="110" r="36" fill="#fef08a"/>
+          <path d="M0 370 Q220 330 420 365 T800 355 L800 500 L0 500 Z" fill="#15803d"/>
+          <path d="M0 405 Q260 375 540 405 T800 395 L800 500 L0 500 Z" fill="#166534"/>
+          <path d="M382 405 L388 265 L412 265 L418 405 Z" fill="#78350f"/>
+          <path d="M398 300 L355 245 L365 240 L400 285 Z" fill="#78350f"/>
+          <path d="M402 290 L448 240 L455 248 L405 305 Z" fill="#78350f"/>
+          <circle cx="400" cy="205" r="82" fill="#15803d"/>
+          <circle cx="340" cy="235" r="58" fill="#16a34a"/>
+          <circle cx="460" cy="235" r="58" fill="#16a34a"/>
+          <circle cx="400" cy="160" r="62" fill="#22c55e"/>
+          <circle cx="365" cy="195" r="46" fill="#4ade80" opacity="0.55"/>
+          <text x="24" y="476" font-family="sans-serif" font-size="18" fill="#dcfce7" opacity="0.9">${clean.replace(/[<>&"]/g, '')}${labelSuffix}</text>
+        </svg>`
+      : `<svg xmlns="http://www.w3.org/2000/svg" width="1920" height="1080" viewBox="0 0 800 500">
+          <defs>
+            <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+              <stop offset="0%" stop-color="${c1}"/>
+              <stop offset="50%" stop-color="${c2}"/>
+              <stop offset="100%" stop-color="${c3}"/>
+            </linearGradient>
+          </defs>
+          <rect width="800" height="500" fill="url(#bg)"/>
+          <circle cx="${580 - (idx % 5) * 75}" cy="140" r="75" fill="${sunColor}" opacity="0.85"/>
+          <path d="M0 360 L190 220 L360 330 L530 190 L800 370 L800 500 L0 500 Z" fill="#0f172a" opacity="0.65"/>
+          <text x="400" y="455" text-anchor="middle" font-family="sans-serif" font-size="22" fill="#e0e7ff">${clean.replace(/[<>&"]/g, '')}${labelSuffix}</text>
+        </svg>`;
+
+    const dataUri = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(sceneSvg)}`;
+    out.push({
       title: `${clean}${labelSuffix}`,
       url: dataUri,
       thumbUrl: dataUri,
@@ -222,25 +228,28 @@ function buildFallbackSvgImage(query, variant = 0) {
       height: 1080,
       hd: true,
       source: 'Offline HD Render',
-    },
-  ];
+    });
+  }
+  return out;
 }
 
 export async function searchImages(
   query,
-  { limit = 3, excludeUrls = [], pageOffset = 0, useNetwork = true } = {}
+  { limit = 1, excludeUrls = [], pageOffset = 0, useNetwork = true } = {}
 ) {
+  const targetCount = Math.max(1, Math.min(25, Number(limit) || 1));
   const cleanQuery = String(query || 'beautiful nature').trim();
   const excludedSet = new Set(Array.isArray(excludeUrls) ? excludeUrls : Array.from(excludeUrls || []));
   const collected = [];
 
   if (useNetwork) {
+    const fetchTarget = Math.max(6, targetCount * 2);
     const wikiPage = 1 + Math.floor(pageOffset / 3);
-    const commonsOffset = pageOffset * 4;
+    const commonsOffset = pageOffset * 6;
     const settled = await Promise.allSettled([
-      searchWikimediaImages(cleanQuery, limit, commonsOffset),
-      searchWikipediaImages(cleanQuery, limit),
-      searchOpenverseImages(cleanQuery, limit, wikiPage),
+      searchWikimediaImages(cleanQuery, fetchTarget, commonsOffset),
+      searchWikipediaImages(cleanQuery, fetchTarget),
+      searchOpenverseImages(cleanQuery, fetchTarget, wikiPage),
     ]);
     for (const res of settled) {
       if (res.status === 'fulfilled' && Array.isArray(res.value)) {
@@ -273,9 +282,9 @@ export async function searchImages(
 
   // Prefer relevant HD results that haven't been shown yet
   const relevantPool = scored.filter((img) => img.relevance >= 0.45);
-  const basePool = relevantPool.length >= limit ? relevantPool : scored;
+  const basePool = relevantPool.length >= targetCount ? relevantPool : scored;
   const hdOnly = basePool.filter((img) => img.hd);
-  const pool = hdOnly.length >= limit ? hdOnly : basePool;
+  const pool = hdOnly.length >= targetCount ? hdOnly : basePool;
 
   const seen = new Set();
   const unique = [];
@@ -283,14 +292,14 @@ export async function searchImages(
     if (!img.url || seen.has(img.url) || excludedSet.has(img.url)) continue;
     seen.add(img.url);
     unique.push(img);
-    if (unique.length >= limit) break;
+    if (unique.length >= targetCount) break;
   }
 
   if (unique.length === 0) {
     return {
       query: cleanQuery,
       usedFallback: true,
-      images: buildFallbackSvgImage(cleanQuery, pageOffset),
+      images: buildFallbackSvgImage(cleanQuery, pageOffset, targetCount),
     };
   }
 

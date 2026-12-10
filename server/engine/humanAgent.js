@@ -335,11 +335,14 @@ export class HumanAgent extends EventEmitter {
     switch (action.type) {
       case 'fetch_image':
         await this.actFetchImage(action.query || this.topicContext.topic || 'beautiful tree', {
+          count: action.count || 1,
           isMore: Boolean(action.isMore),
         });
         break;
       case 'lookup_knowledge':
-        await this.actLookupKnowledge(action.query || '');
+        await this.actLookupKnowledge(action.query || '', {
+          count: action.count || 1,
+        });
         break;
       case 'google_search':
         await this.actGoogleSearch(action.query || 'weather today');
@@ -423,7 +426,8 @@ export class HumanAgent extends EventEmitter {
     }
   }
 
-  async actFetchImage(query, { isMore = false } = {}) {
+  async actFetchImage(query, { count = 1, isMore = false } = {}) {
+    const requestedCount = Math.max(1, Math.min(25, Number(count) || 1));
     const cleanQuery = String(query || this.topicContext.topic || 'beautiful nature').trim();
     const sameTopic =
       this.topicContext.topic &&
@@ -441,7 +445,7 @@ export class HumanAgent extends EventEmitter {
       this.topicContext.kind = 'image';
     }
 
-    this.addThought(`Searching for latest HD "${cleanQuery}" images to show directly in chat.`, 'action');
+    this.addThought(`Searching for ${requestedCount} latest HD "${cleanQuery}" image(s) to show directly in chat.`, 'action');
     await this.humanMoveAndClick('tab:tab-1');
     if (this.browser.getActiveTab().url.startsWith('browser://article/')) {
       await this.humanMoveAndClick('backToSearch');
@@ -452,7 +456,7 @@ export class HumanAgent extends EventEmitter {
     await this.humanMoveAndClick('searchBtn');
 
     const imgData = await searchImages(cleanQuery, {
-      limit: 3,
+      limit: requestedCount,
       excludeUrls: this.topicContext.shownImageUrls,
       pageOffset: this.topicContext.imagePage,
     });
@@ -471,7 +475,7 @@ export class HumanAgent extends EventEmitter {
 
     this.addChatMessage(
       'human',
-      `Here ${imgData.images.length > 1 ? 'are' : 'is'} ${isMore ? 'more ' : ''}HD ${
+      `Here ${imgData.images.length > 1 ? `are ${imgData.images.length}` : 'is'} ${isMore ? 'more ' : ''}HD ${
         imgData.images.length > 1 ? 'images' : 'image'
       } of "${cleanQuery}" — click any image to view it in big screen!`,
       { images: imgData.images }
@@ -480,9 +484,10 @@ export class HumanAgent extends EventEmitter {
     this.broadcastState();
   }
 
-  async actLookupKnowledge(query) {
+  async actLookupKnowledge(query, { count = 1 } = {}) {
     const parsed = parseKnowledgeQuery(query);
-    this.addThought(`Looking up "${parsed.subject}" (${parsed.aspect}) for the user.`, 'action');
+    const requestedCount = Math.max(1, Math.min(25, Number(count) || parsed.count || 1));
+    this.addThought(`Looking up "${parsed.subject}" (${requestedCount} item(s)) for the user.`, 'action');
     await this.humanMoveAndClick('tab:tab-1');
     if (this.browser.getActiveTab().url.startsWith('browser://article/')) {
       await this.humanMoveAndClick('backToSearch');
@@ -492,7 +497,7 @@ export class HumanAgent extends EventEmitter {
     await sleep(160 + Math.random() * 120);
     await this.humanMoveAndClick('searchBtn');
 
-    const result = await lookupKnowledge(query);
+    const result = await lookupKnowledge(query, { count: requestedCount });
     const resolvedTopic = result.subject || parsed.subject || query;
     const sameTopic =
       this.topicContext.topic &&

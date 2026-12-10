@@ -1,3 +1,5 @@
+import { extractRequestedCount } from './knowledgeService.js';
+
 /**
  * Pluggable AI Brain Adapter
  *
@@ -277,15 +279,18 @@ Respond ONLY with valid JSON matching:
       };
     }
 
-    // 6c. Direct Image Request (supports "give me sadie sink images", "give me more image", "another photo", etc.)
+    // 6c. Direct Image Request (supports "give me 10 sadie sink images", "give me sadie sink image" -> default 1, "give me more image")
     if (
       (/\b(image|images|photo|photos|picture|pictures|pic|pics|wallpaper|wallpapers)\b/i.test(lower) ||
         (topicContext?.kind === 'image' && /^(?:give\s+me\s+|show\s+me\s+|send\s+me\s+)?(?:more|another|next)\b/i.test(lower))) &&
       !/\bresearch\s+paper/i.test(lower)
     ) {
       const wantsMore = /\b(more|another|other|different|next|again)\b/i.test(lower);
+      const { count: imgCount } = extractRequestedCount(text, 1);
+
       let query = text
         .replace(/^(?:please\s+|can\s+you\s+|could\s+you\s+|would\s+you\s+)?(?:give\s+me|show\s+me|send\s+me|find\s+me|get\s+me|search(?:\s+for)?|google|find|fetch|bring)\s+/i, '')
+        .replace(/\b\d{1,2}\b/g, ' ')
         .replace(/\b(?:more|another|other|different|next|some|the|an?|latest|recent|new|fresh|hd|high\s+quality)\b/gi, ' ')
         .replace(/\b(?:images?|photos?|pictures?|pics?|wallpapers?)\b(?:\s+(?:of|for|about))?/gi, ' ')
         .replace(/\b(?:from\s+google|on\s+google|in\s+google)\b/gi, '')
@@ -303,9 +308,9 @@ Respond ONLY with valid JSON matching:
           query = activeTopic;
           return {
             nextTopic: { topic: activeTopic, kind: 'image' },
-            thought: `User asked for more images on the same active topic "${activeTopic}". Fetching unseen latest HD images.`,
-            reply: `${moodTone}Sure! Let me grab more latest HD images of "${activeTopic}" for you.`,
-            actions: [{ type: 'fetch_image', query: activeTopic, isMore: true }],
+            thought: `User asked for ${imgCount} more HD image(s) on "${activeTopic}".`,
+            reply: `${moodTone}Sure! Let me grab ${imgCount} more latest HD ${imgCount === 1 ? 'image' : 'images'} of "${activeTopic}" for you.`,
+            actions: [{ type: 'fetch_image', query: activeTopic, count: imgCount, isMore: true }],
           };
         }
         return {
@@ -318,9 +323,9 @@ Respond ONLY with valid JSON matching:
       const sameTopicAsBefore = activeTopic && activeTopic.toLowerCase() === query.toLowerCase();
       return {
         nextTopic: { topic: query, kind: 'image' },
-        thought: `User asked directly for HD images of "${query}". Prioritizing latest relevant HD images.`,
-        reply: `${moodTone}Sure! Let me grab ${wantsMore || sameTopicAsBefore ? 'more ' : ''}latest HD images of "${query}" for you.`,
-        actions: [{ type: 'fetch_image', query, isMore: Boolean(wantsMore || sameTopicAsBefore) }],
+        thought: `User asked directly for ${imgCount} HD image(s) of "${query}".`,
+        reply: `${moodTone}Sure! Let me grab ${imgCount} ${wantsMore || sameTopicAsBefore ? 'more ' : ''}latest HD ${imgCount === 1 ? 'image' : 'images'} of "${query}" for you.`,
+        actions: [{ type: 'fetch_image', query, count: imgCount, isMore: Boolean(wantsMore || sameTopicAsBefore) }],
       };
     }
 
@@ -409,11 +414,12 @@ Respond ONLY with valid JSON matching:
     const isFactualRequest =
       isFollowUpMoreInfo ||
       (!isPersonalQuestion &&
-        /\b(weather|temperature|forecast|humidity|raining|give\s*\/?\s*tell\s+me|give\s+me|tell\s+me|show\s+me|list\s+of|movie\s+list|film\s+list|filmography|movies\s+(?:of|by|with|starring)|films\s+(?:of|by|with)|songs\s+(?:of|by)|albums\s+(?:of|by)|books\s+(?:of|by)|discography|bibliography|biography\s+of|facts\s+about|history\s+of|who\s+is|who\s+was|who\s+won|where\s+is|when\s+is|when\s+was|when\s+did|how\s+many|how\s+much|how\s+tall|how\s+far|how\s+old|what\s+is\s+(?:the\s+)?(?!your\s+name)|what\s+are|what'?s\s+the|population\s+of|capital\s+of|price\s+of)\b/i.test(
+        /\b(weather|temperature|forecast|humidity|raining|give\s*\/?\s*tell\s+me|give\s+me|tell\s+me|show\s+me|suggest\s+(?:me\s+)?|recommend\s+(?:me\s+)?|top\s+\d{1,2}|best\s+\d{1,2}|list\s+of|movie\s+list|film\s+list|filmography|movies\s+(?:of|by|with|starring)|films\s+(?:of|by|with)|songs\s+(?:of|by)|albums\s+(?:of|by)|books\s+(?:of|by)|discography|bibliography|biography\s+of|facts\s+about|history\s+of|who\s+is|who\s+was|who\s+won|where\s+is|when\s+is|when\s+was|when\s+did|how\s+many|how\s+much|how\s+tall|how\s+far|how\s+old|what\s+is\s+(?:the\s+)?(?!your\s+name)|what\s+are|what'?s\s+the|population\s+of|capital\s+of|price\s+of)\b/i.test(
           lower
         ));
 
     if (isFactualRequest) {
+      const { count } = extractRequestedCount(text, 1);
       let resolvedQuery = text;
       if (activeTopic) {
         if (/^(?:tell\s+me\s+more|more\s+details|what\s+else|more\s+about\s+(?:her|him|it|them|that|this))$/i.test(text.replace(/[?.!]+$/, '').trim())) {
@@ -423,9 +429,9 @@ Respond ONLY with valid JSON matching:
         }
       }
       return {
-        thought: `User asked for live/factual info: "${resolvedQuery}". Keeping topic context and collecting info across websites.`,
+        thought: `User asked for ${count} item(s) / live info: "${resolvedQuery}".`,
         reply: `${moodTone}Let me check the web for that and get back to you in a second!`,
-        actions: [{ type: 'lookup_knowledge', query: resolvedQuery }],
+        actions: [{ type: 'lookup_knowledge', query: resolvedQuery, count }],
       };
     }
 

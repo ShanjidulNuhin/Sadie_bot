@@ -13,7 +13,8 @@ import {
   extractStructuredResearchFields,
   searchAcademicPapers,
 } from '../server/engine/researchService.js';
-import { formatToTwoLines, parseKnowledgeQuery } from '../server/engine/knowledgeService.js';
+import { extractRequestedCount, formatToTwoLines, parseKnowledgeQuery } from '../server/engine/knowledgeService.js';
+import { searchImages } from '../server/engine/imageService.js';
 import { BrainAdapter } from '../server/engine/brainAdapter.js';
 
 test('HumanStateEngine adjusts typing speed & typo rate under fatigue', () => {
@@ -329,4 +330,47 @@ test('HumanAgent keeps topic continuity for "give me more image" and follow-up c
   assert.ok(casualSameTopic.reply.toLowerCase().includes('sadie sink'));
 
   agent.stopLoop();
+});
+
+test('extractRequestedCount and BrainAdapter honor requested count and default to 1', async () => {
+  const brain = new BrainAdapter();
+  const stateSnapshot = new HumanStateEngine().getSnapshot();
+  const memories = { episodic: [], semantic: [] };
+
+  // 1. No number mentioned -> defaults to 1
+  const oneImgPlan = brain.heuristicPlan({ userMessage: 'give me sadie sink image', stateSnapshot, memories });
+  assert.equal(oneImgPlan.actions[0]?.type, 'fetch_image');
+  assert.equal(oneImgPlan.actions[0]?.count, 1);
+  const oneImgRes = await searchImages('sadie sink', { limit: 1, useNetwork: false });
+  assert.equal(oneImgRes.images.length, 1);
+
+  // 2. Explicit 10 images -> returns 10
+  const tenImgPlan = brain.heuristicPlan({ userMessage: 'give me 10 sadie sink images', stateSnapshot, memories });
+  assert.equal(tenImgPlan.actions[0]?.type, 'fetch_image');
+  assert.equal(tenImgPlan.actions[0]?.count, 10);
+  assert.equal(tenImgPlan.actions[0]?.query.toLowerCase(), 'sadie sink');
+  const tenImgRes = await searchImages('sadie sink', { limit: 10, useNetwork: false });
+  assert.equal(tenImgRes.images.length, 10);
+
+  // 3. "give me 10 bangladesh location" -> count 10, aspect places
+  const locPlan = brain.heuristicPlan({ userMessage: 'give me 10 bangladesh location', stateSnapshot, memories });
+  assert.equal(locPlan.actions[0]?.type, 'lookup_knowledge');
+  assert.equal(locPlan.actions[0]?.count, 10);
+  const parsedLoc = parseKnowledgeQuery('give me 10 bangladesh location');
+  assert.equal(parsedLoc.count, 10);
+  assert.equal(parsedLoc.aspect, 'places');
+  assert.equal(parsedLoc.subject.toLowerCase(), 'bangladesh');
+
+  // 4. "suggest me 10 best heooro movies" -> count 10, typo normalized to horror
+  const moviePlan = brain.heuristicPlan({ userMessage: 'suggest me 10 best heooro movies', stateSnapshot, memories });
+  assert.equal(moviePlan.actions[0]?.type, 'lookup_knowledge');
+  assert.equal(moviePlan.actions[0]?.count, 10);
+  const parsedMov = parseKnowledgeQuery('suggest me 10 best heooro movies');
+  assert.equal(parsedMov.count, 10);
+  assert.equal(parsedMov.aspect, 'movies');
+  assert.ok(parsedMov.subject.toLowerCase().includes('horror'));
+
+  // 5. No number in suggestion -> default 1
+  const singleSuggest = extractRequestedCount('suggest me best horror movie', 1);
+  assert.equal(singleSuggest.count, 1);
 });
