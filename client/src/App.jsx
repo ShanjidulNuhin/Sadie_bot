@@ -7,11 +7,13 @@ import {
   Copy,
   Cpu,
   Download,
+  ExternalLink,
   FileText,
   Mic,
   MicOff,
   Moon,
   Plus,
+  Search,
   Send,
   Settings,
   Sparkles,
@@ -25,10 +27,10 @@ import Avatar from './components/Avatar.jsx';
 import BrowserViewport from './components/BrowserViewport.jsx';
 
 const QUICK_TASKS = [
-  'Research solar panels and save a summary in Notes',
-  'Add a task: Review weekly goals',
+  'Research diabetic retinopathy detection',
+  'Find papers on transformer medical imaging',
+  'Add a task: Compare baseline accuracies',
   'How are you feeling right now?',
-  'Write a reflection in your journal',
   'Take a rest break',
 ];
 
@@ -73,6 +75,7 @@ export default function App() {
   const [speaking, setSpeaking] = useState(false);
 
   const [noteSearch, setNoteSearch] = useState('');
+  const [researchTopic, setResearchTopic] = useState('');
   const [copiedNoteId, setCopiedNoteId] = useState(null);
   const [showNewNote, setShowNewNote] = useState(false);
   const [newNoteForm, setNewNoteForm] = useState({ title: '', body: '' });
@@ -297,6 +300,18 @@ export default function App() {
     await fetch(`/api/notes/${encodeURIComponent(id)}`, { method: 'DELETE' });
   };
 
+  const startResearch = async (e) => {
+    e.preventDefault();
+    const topic = researchTopic.trim();
+    if (!topic) return;
+    setResearchTopic('');
+    await fetch('/api/research', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ topic }),
+    });
+  };
+
   const notes = snapshot?.browser?.pageData?.notes || [];
   const filteredNotes = notes.filter((n) => {
     if (!noteSearch.trim()) return true;
@@ -495,8 +510,23 @@ export default function App() {
           <div className="card" style={{ padding: 10 }}>
             <div className="card-header" style={{ marginBottom: 6 }}>
               <span>Live Autonomous Browser Viewport</span>
-              <span style={{ color: '#22d3ee' }}>Human Bezier Cursor + Realistic Typing</span>
+              <span style={{ color: '#22d3ee' }}>Google Scholar · OpenAlex · Semantic Scholar · arXiv</span>
             </div>
+            <form
+              onSubmit={startResearch}
+              style={{ display: 'flex', gap: 6, marginBottom: 8 }}
+            >
+              <input
+                value={researchTopic}
+                onChange={(e) => setResearchTopic(e.target.value)}
+                placeholder="Type any research topic (e.g. brain tumor detection CNN, RAG hallucination)..."
+                className="note-search-input"
+                style={{ padding: '7px 11px' }}
+              />
+              <button type="submit" className="pill-btn active">
+                <Search size={13} /> Research Papers
+              </button>
+            </form>
             <BrowserViewport
               browser={snapshot?.browser}
               activity={human?.activity}
@@ -675,9 +705,24 @@ export default function App() {
                     <div className="note-card" key={n.id}>
                       <div className="note-card-head">
                         <div>
-                          <div className="note-card-title">{n.title}</div>
+                          <div className="note-card-title">
+                            {n.paperMeta?.url ? (
+                              <a
+                                href={n.paperMeta.url}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="note-paper-link"
+                              >
+                                {n.title} <ExternalLink size={11} style={{ verticalAlign: 'middle' }} />
+                              </a>
+                            ) : (
+                              n.title
+                            )}
+                          </div>
                           <div className="note-card-meta">
                             <span>{n.author || 'Saide'}</span>
+                            {n.paperMeta?.source ? <span> · {n.paperMeta.source}</span> : null}
+                            {n.paperMeta?.year ? <span> ({n.paperMeta.year})</span> : null}
                             <span> · {new Date(n.updatedAt).toLocaleString()}</span>
                           </div>
                         </div>
@@ -712,7 +757,52 @@ export default function App() {
                           </button>
                         </div>
                       </div>
-                      <div className="note-card-body">{n.body}</div>
+
+                      {n.paperMeta ? (
+                        <div className="research-fields">
+                          <div className="research-field-row">
+                            <span className="rf-label">Dataset Used</span>
+                            <span className="rf-val">{n.paperMeta.datasetUsed}</span>
+                          </div>
+                          <div className="research-field-row">
+                            <span className="rf-label">Accuracy / Metrics</span>
+                            <span className="rf-val">{n.paperMeta.accuracy}</span>
+                          </div>
+                          <div className="research-field-row">
+                            <span className="rf-label">Methodology</span>
+                            <span className="rf-val">{n.paperMeta.methodology}</span>
+                          </div>
+                          <div className="research-field-row">
+                            <span className="rf-label">Research Gap</span>
+                            <span className="rf-val">{n.paperMeta.researchGap}</span>
+                          </div>
+                          {n.paperMeta.keyFindings && (
+                            <div className="research-field-row">
+                              <span className="rf-label">Key Findings</span>
+                              <span className="rf-val">{n.paperMeta.keyFindings}</span>
+                            </div>
+                          )}
+                          <div className="research-links-row">
+                            {n.paperMeta.url && (
+                              <a href={n.paperMeta.url} target="_blank" rel="noopener noreferrer" className="rf-link">
+                                Open Paper Site ↗
+                              </a>
+                            )}
+                            {n.paperMeta.scholarUrl && (
+                              <a href={n.paperMeta.scholarUrl} target="_blank" rel="noopener noreferrer" className="rf-link">
+                                Google Scholar ↗
+                              </a>
+                            )}
+                            {n.paperMeta.pdfUrl && (
+                              <a href={n.paperMeta.pdfUrl} target="_blank" rel="noopener noreferrer" className="rf-link">
+                                PDF ↗
+                              </a>
+                            )}
+                          </div>
+                        </div>
+                      ) : (
+                        <div className="note-card-body">{n.body}</div>
+                      )}
                     </div>
                   ))}
                 </div>

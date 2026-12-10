@@ -4,6 +4,7 @@ import { HumanStateEngine } from './humanState.js';
 import { MemoryStore } from './memoryStore.js';
 import { VirtualBrowser } from './virtualBrowser.js';
 import { BrainAdapter } from './brainAdapter.js';
+import { searchAcademicPapers } from './researchService.js';
 import {
   calculateReadingDelayMs,
   generateHumanMousePath,
@@ -205,7 +206,9 @@ export class HumanAgent extends EventEmitter {
   async executeSingleAction(action) {
     switch (action.type) {
       case 'search_and_read':
-        await this.actSearchAndRead(action.query || 'solar panels');
+        await this.actSearchAndRead(action.query || 'solar panels', {
+          saveStructuredNotes: Boolean(action.saveStructuredNotes),
+        });
         break;
       case 'save_article_to_notes':
         await this.actSaveArticleToNotes();
@@ -280,10 +283,9 @@ export class HumanAgent extends EventEmitter {
     }
   }
 
-  async actSearchAndRead(query) {
-    this.addThought(`Navigating to Nova Search to look up "${query}".`, 'action');
+  async actSearchAndRead(query, { saveStructuredNotes = true } = {}) {
+    this.addThought(`Searching academic databases & Google Scholar links for "${query}".`, 'action');
     await this.humanMoveAndClick('tab:tab-1');
-    // If tab-1 was on an article, click Back to Search
     if (this.browser.getActiveTab().url.startsWith('browser://article/')) {
       await this.humanMoveAndClick('backToSearch');
     }
@@ -292,15 +294,29 @@ export class HumanAgent extends EventEmitter {
     await sleep(180 + Math.random() * 160);
     await this.humanMoveAndClick('searchBtn');
 
+    // Fetch live scholarly papers from OpenAlex, Semantic Scholar & arXiv (with offline fallback)
+    const researchData = await searchAcademicPapers(query, { limit: 5 });
+    this.browser.setResearchResults(query, researchData);
+    this.emit('browser', this.browser.getSnapshot());
+
+    const srcLabel =
+      researchData.liveSources.length > 0
+        ? researchData.liveSources.join(', ')
+        : 'curated academic index + portal links';
+    this.addThought(
+      `Found ${researchData.papers.length} relevant papers (${srcLabel}). Scanning titles & abstracts...`,
+      'reasoning'
+    );
+
     // Read search results like a human scanning the page
     this.state.activity = 'reading';
     this.broadcastState();
-    const skimDelay = calculateReadingDelayMs(25, this.state.getBehaviorModifiers());
+    const skimDelay = calculateReadingDelayMs(30, this.state.getBehaviorModifiers());
     await sleep(skimDelay);
 
     const topResult = this.browser.searchResults[0];
     if (topResult) {
-      this.addThought(`Opening "${topResult.title}" to read the details.`, 'action');
+      this.addThought(`Opening "${topResult.title}" to extract Dataset, Accuracy & Research Gap.`, 'action');
       await this.humanMoveAndClick(`result:${topResult.id}`);
       this.state.activity = 'reading';
       this.broadcastState();
@@ -309,17 +325,51 @@ export class HumanAgent extends EventEmitter {
         this.state.getBehaviorModifiers()
       );
       await sleep(readMs);
-      this.state.applyEvent('discovery', 0.8);
+      this.state.applyEvent('discovery', 0.9);
+    }
+
+    if (saveStructuredNotes && researchData.papers.length > 0) {
+      // Save structured research notes for up to top 2 papers so the user gets rich findings
+      const papersToSave = researchData.papers.slice(0, 2);
+      for (const paper of papersToSave.reverse()) {
+        this.browser.saveArticleAsResearchNote(paper);
+      }
+      this.addThought(
+        `Saved structured research notes (Dataset used, Accuracy, Research gap & Paper links) for ${papersToSave.length} paper(s).`,
+        'action'
+      );
+      this.broadcastState();
     }
   }
 
   async actSaveArticleToNotes() {
     if (!this.browser.getActiveTab().url.startsWith('browser://article/')) return;
-    this.addThought('Saving a clean summary of this article into my Notes tab.', 'action');
-    await this.humanMoveAndClick('saveToNotesBtn');
-    await sleep(260);
+    // Avoid duplicating if actSearchAndRead already saved structured paper notes for this article
+    const currentTitle = this.browser.activeArticle?.title;
+    const alreadySaved = currentTitle && this.browser.notes.some((n) => n.title === currentTitle);
+    if (!alreadySaved) {
+      this.addThought('Saving structured paper insights into my Notes tab.', 'action');
+      await this.humanMoveAndClick('saveToNotesBtn');
+      await sleep(260);
+    }
     await this.humanMoveAndClick('tab:tab-2');
-    await sleep(450);
+    await sleep(400);
+  }
+
+  async runResearchTopic(topic) {
+    const clean = String(topic || '').trim();
+    if (!clean) return null;
+    this.state.applyEvent('user_message', 1);
+    this.addThought(`Starting structured literature search on "${clean}".`, 'reasoning');
+    this.addChatMessage(
+      'human',
+      `Researching "${clean}" across academic repositories (OpenAlex, Semantic Scholar, arXiv & Google Scholar links). I'll extract datasets, accuracy metrics, and research gaps into the Notes section!`
+    );
+    this.enqueueActions(
+      [{ type: 'search_and_read', query: clean, saveStructuredNotes: true }, { type: 'save_article_to_notes' }],
+      `Research topic: ${clean}`
+    );
+    return { started: true, topic: clean };
   }
 
   async actWriteNote(title, body) {

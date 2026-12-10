@@ -60,46 +60,116 @@ export default function BrowserViewport({ browser, activity, onDirectClick }) {
         {/* Page Body */}
         <div className="vb-page">
           {url === 'browser://search' && (
-            <div style={{ padding: '32px 160px' }}>
-              <h2 style={{ margin: '0 0 16px 0', fontSize: 22, color: '#1e293b' }}>
-                Nova Web Search
-              </h2>
-              <div style={{ display: 'flex', gap: 12, marginBottom: 24 }}>
+            <div style={{ padding: '20px 100px', overflowY: 'auto', height: '100%' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', marginBottom: 8 }}>
+                <h2 style={{ margin: 0, fontSize: 20, color: '#1e293b' }}>
+                  Nova Research & Web Search
+                </h2>
+                <span style={{ fontSize: 11, color: '#64748b' }}>
+                  {pageData.researchStatus || 'OpenAlex · Semantic Scholar · arXiv · Google Scholar'}
+                </span>
+              </div>
+
+              <div style={{ display: 'flex', gap: 12, marginBottom: 10 }}>
                 <div
                   className={`vb-input ${focusedField === 'searchInput' ? 'focused' : ''}`}
-                  style={{ width: 510, height: 42 }}
+                  style={{ width: 560, height: 40 }}
                   onClick={() => clickElement('searchInput')}
                 >
                   {pageData.searchQuery || (
-                    <span style={{ color: '#94a3b8' }}>Search knowledge base or any topic...</span>
+                    <span style={{ color: '#94a3b8' }}>Enter research topic (e.g. diabetic retinopathy, LLM agents)...</span>
                   )}
                   {focusedField === 'searchInput' && <span style={{ color: '#4f46e5' }}>|</span>}
                 </div>
                 <div
                   className="vb-btn"
-                  style={{ width: 118, height: 42 }}
+                  style={{ width: 130, height: 40 }}
                   onClick={() => clickElement('searchBtn')}
                 >
-                  Search
+                  Search Papers
                 </div>
               </div>
 
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+              {/* Direct Links to Popular Research Websites */}
+              {Array.isArray(pageData.portalLinks) && pageData.portalLinks.length > 0 && (
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 12, alignItems: 'center' }}>
+                  <span style={{ fontSize: 11, fontWeight: 600, color: '#475569' }}>Search directly on:</span>
+                  {pageData.portalLinks.map((portal) => (
+                    <a
+                      key={portal.name}
+                      href={portal.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      onClick={(e) => e.stopPropagation()}
+                      style={{
+                        fontSize: 11,
+                        padding: '3px 8px',
+                        borderRadius: 999,
+                        background: '#eef2ff',
+                        color: '#3730a3',
+                        border: '1px solid #c7d2fe',
+                        textDecoration: 'none',
+                        fontWeight: 600,
+                      }}
+                    >
+                      {portal.name} ↗
+                    </a>
+                  ))}
+                </div>
+              )}
+
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 9 }}>
                 {(pageData.searchResults || []).slice(0, 4).map((res) => (
                   <div
                     key={res.id}
                     onClick={() => clickElement(`result:${res.id}`)}
                     style={{
-                      height: 66,
-                      padding: '10px 14px',
+                      padding: '9px 13px',
                       borderRadius: 10,
                       border: cursor.hoveringId === `result:${res.id}` ? '1px solid #6366f1' : '1px solid #e2e8f0',
                       background: cursor.hoveringId === `result:${res.id}` ? '#f5f3ff' : '#f8fafc',
                       cursor: 'pointer',
                     }}
                   >
-                    <div style={{ fontSize: 11, color: '#059669' }}>{res.domain}</div>
-                    <div style={{ fontSize: 15, fontWeight: 700, color: '#3730a3' }}>{res.title}</div>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                      <span style={{ fontSize: 11, color: '#059669', fontWeight: 600 }}>
+                        {res.domain || res.source}
+                        {res.year ? ` · ${res.year}` : ''}
+                        {typeof res.citations === 'number' ? ` · ${res.citations} citations` : ''}
+                      </span>
+                      <div style={{ display: 'flex', gap: 8 }}>
+                        {res.url && (
+                          <a
+                            href={res.url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            onClick={(e) => e.stopPropagation()}
+                            style={{ fontSize: 11, color: '#4f46e5', fontWeight: 600, textDecoration: 'none' }}
+                          >
+                            Open Paper ↗
+                          </a>
+                        )}
+                        {res.scholarUrl && (
+                          <a
+                            href={res.scholarUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            onClick={(e) => e.stopPropagation()}
+                            style={{ fontSize: 11, color: '#0284c7', fontWeight: 600, textDecoration: 'none' }}
+                          >
+                            Google Scholar ↗
+                          </a>
+                        )}
+                      </div>
+                    </div>
+                    <div style={{ fontSize: 14, fontWeight: 700, color: '#3730a3', marginTop: 2 }}>
+                      {res.title}
+                    </div>
+                    {res.datasetUsed && (
+                      <div style={{ fontSize: 11, color: '#475569', marginTop: 3, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                        <strong>Dataset:</strong> {res.datasetUsed} · <strong>Accuracy:</strong> {res.accuracy}
+                      </div>
+                    )}
                   </div>
                 ))}
               </div>
@@ -107,8 +177,8 @@ export default function BrowserViewport({ browser, activity, onDirectClick }) {
           )}
 
           {url.startsWith('browser://article/') && pageData.activeArticle && (
-            <div style={{ padding: '16px 72px' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 18 }}>
+            <div style={{ padding: '14px 60px', overflowY: 'auto', height: '100%' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12, gap: 8 }}>
                 <div
                   className="vb-btn secondary"
                   style={{ width: 145, height: 34 }}
@@ -116,25 +186,75 @@ export default function BrowserViewport({ browser, activity, onDirectClick }) {
                 >
                   ← Back to Search
                 </div>
-                <div
-                  className="vb-btn"
-                  style={{ width: 205, height: 34 }}
-                  onClick={() => clickElement('saveToNotesBtn')}
-                >
-                  Copy Summary to Notes
+                <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                  {pageData.activeArticle.url && (
+                    <a
+                      href={pageData.activeArticle.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      style={{
+                        padding: '6px 12px',
+                        borderRadius: 8,
+                        background: '#eef2ff',
+                        color: '#3730a3',
+                        fontWeight: 600,
+                        fontSize: 12,
+                        textDecoration: 'none',
+                      }}
+                    >
+                      Open Paper Site ↗
+                    </a>
+                  )}
+                  {pageData.activeArticle.scholarUrl && (
+                    <a
+                      href={pageData.activeArticle.scholarUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      style={{
+                        padding: '6px 12px',
+                        borderRadius: 8,
+                        background: '#e0f2fe',
+                        color: '#0369a1',
+                        fontWeight: 600,
+                        fontSize: 12,
+                        textDecoration: 'none',
+                      }}
+                    >
+                      Google Scholar ↗
+                    </a>
+                  )}
+                  <div
+                    className="vb-btn"
+                    style={{ width: 205, height: 34 }}
+                    onClick={() => clickElement('saveToNotesBtn')}
+                  >
+                    Save Structured Note
+                  </div>
                 </div>
               </div>
               <div style={{ fontSize: 12, color: '#059669', marginBottom: 4 }}>
-                {pageData.activeArticle.domain}
+                {pageData.activeArticle.venue || pageData.activeArticle.domain}
+                {pageData.activeArticle.year ? ` (${pageData.activeArticle.year})` : ''}
+                {pageData.activeArticle.authors?.length ? ` · ${pageData.activeArticle.authors.join(', ')}` : ''}
               </div>
-              <h2 style={{ margin: '0 0 10px 0', fontSize: 22, color: '#0f172a' }}>
+              <h2 style={{ margin: '0 0 10px 0', fontSize: 19, color: '#0f172a' }}>
                 {pageData.activeArticle.title}
               </h2>
-              <p style={{ fontSize: 14, fontWeight: 600, color: '#334155', background: '#f1f5f9', padding: 12, borderRadius: 8 }}>
+
+              {pageData.activeArticle.datasetUsed && (
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, marginBottom: 10, background: '#eef2ff', padding: 10, borderRadius: 8, fontSize: 12, color: '#1e293b' }}>
+                  <div><strong>Dataset Used:</strong> {pageData.activeArticle.datasetUsed}</div>
+                  <div><strong>Accuracy / Metrics:</strong> {pageData.activeArticle.accuracy}</div>
+                  <div><strong>Methodology:</strong> {pageData.activeArticle.methodology}</div>
+                  <div><strong>Research Gap:</strong> {pageData.activeArticle.researchGap}</div>
+                </div>
+              )}
+
+              <p style={{ fontSize: 13, fontWeight: 500, color: '#334155', background: '#f1f5f9', padding: 10, borderRadius: 8 }}>
                 {pageData.activeArticle.summary}
               </p>
-              {pageData.activeArticle.paragraphs.map((p, idx) => (
-                <p key={idx} style={{ fontSize: 14, lineHeight: 1.65, color: '#334155' }}>
+              {(pageData.activeArticle.paragraphs || []).slice(0, 2).map((p, idx) => (
+                <p key={idx} style={{ fontSize: 13, lineHeight: 1.55, color: '#334155' }}>
                   {p}
                 </p>
               ))}

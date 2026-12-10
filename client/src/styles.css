@@ -610,6 +610,71 @@ body {
   user-select: text;
 }
 
+.note-paper-link {
+  color: #c7d2fe;
+  text-decoration: none;
+}
+
+.note-paper-link:hover {
+  text-decoration: underline;
+  color: #22d3ee;
+}
+
+.research-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin-top: 6px;
+}
+
+.research-field-row {
+  background: #0d1322;
+  border: 1px solid #222f4b;
+  border-radius: 7px;
+  padding: 6px 8px;
+  font-size: 11.5px;
+  line-height: 1.4;
+  user-select: text;
+}
+
+.rf-label {
+  display: block;
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+  color: #22d3ee;
+  margin-bottom: 2px;
+}
+
+.rf-val {
+  color: #dbe4f3;
+}
+
+.research-links-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 3px;
+}
+
+.rf-link {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: rgba(99, 102, 241, 0.16);
+  border: 1px solid rgba(99, 102, 241, 0.35);
+  color: #c7d2fe;
+  text-decoration: none;
+}
+
+.rf-link:hover {
+  background: rgba(34, 211, 238, 0.16);
+  border-color: #22d3ee;
+  color: #a5f3fc;
+}
+
 @media (max-width: 1120px) {
   .main-grid {
     grid-template-columns: 1fr;

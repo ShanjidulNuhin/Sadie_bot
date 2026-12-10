@@ -234,23 +234,25 @@ Respond ONLY with valid JSON matching:
       };
     }
 
-    // 6. Research + Summarize workflow
-    const researchMatch = text.match(/(?:research|search|look up|find out about|read about|browse)\s+(.+)/i);
+    // 6. Academic Research + Structured Notes workflow
+    const researchMatch =
+      text.match(/(?:research|search|look up|find out about|read about|browse|find papers on|papers on|google scholar|literature review on|survey on)\s+(.+)/i);
     if (researchMatch) {
       let topic = researchMatch[1]
+        .replace(/^(?:for|about|on)\s+/i, '')
         .replace(/\b(and (?:write|save|summarize).*)$/i, '')
         .trim()
         .replace(/[.!?]+$/, '');
       if (!topic) topic = 'modern solar panels';
-      const shouldSaveNote = /\b(note|summarize|summary|write)\b/.test(lower) || personality.conscientiousness > 0.6;
+      const shouldSaveNote = /\b(note|summarize|summary|write|dataset|accuracy|gap|paper|scholar)\b/.test(lower) || personality.conscientiousness > 0.5;
 
-      const actions = [{ type: 'search_and_read', query: topic }];
+      const actions = [{ type: 'search_and_read', query: topic, saveStructuredNotes: shouldSaveNote }];
       if (shouldSaveNote) {
         actions.push({ type: 'save_article_to_notes' });
       }
       return {
-        thought: `Interesting topic: "${topic}". Let me search for it, skim the article, and ${shouldSaveNote ? 'save key takeaways to Notes' : 'see what stands out'}.`,
-        reply: `${moodTone}On it! Watch my cursor — I'll search for "${topic}", read through what I find${shouldSaveNote ? ', and save a summary in Notes' : ''}.`,
+        thought: `Searching academic papers on "${topic}" to extract Dataset used, Accuracy, and Research gaps.`,
+        reply: `${moodTone}On it! I'll search scholarly repositories for "${topic}", generate direct Google Scholar & paper links, and save structured notes (Dataset used, Accuracy, Research gap) in the Notes section.`,
         actions,
       };
     }

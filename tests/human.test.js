@@ -8,6 +8,11 @@ import { MemoryStore } from '../server/engine/memoryStore.js';
 import { generateHumanMousePath, generateHumanTypingPlan } from '../server/engine/motorEngine.js';
 import { VirtualBrowser } from '../server/engine/virtualBrowser.js';
 import { HumanAgent } from '../server/engine/humanAgent.js';
+import {
+  buildResearchPortalLinks,
+  extractStructuredResearchFields,
+  searchAcademicPapers,
+} from '../server/engine/researchService.js';
 
 test('HumanStateEngine adjusts typing speed & typo rate under fatigue', () => {
   const fresh = new HumanStateEngine({ energy: 0.95 });
@@ -99,6 +104,34 @@ test('VirtualBrowser persists notes to disk and supports addNote/deleteNote', ()
   assert.equal(vb2.deleteNote(created.id), true);
   assert.equal(vb2.notes.some((n) => n.id === created.id), false);
   fs.rmSync(tmpDir, { recursive: true, force: true });
+});
+
+test('researchService extracts Dataset, Accuracy, and Research Gap and builds portal links', async () => {
+  const portals = buildResearchPortalLinks('diabetic retinopathy');
+  assert.ok(portals.some((p) => p.name === 'Google Scholar' && p.url.includes('scholar.google.com')));
+  assert.ok(portals.some((p) => p.name === 'arXiv'));
+
+  const extracted = extractStructuredResearchFields({
+    title: 'Diabetic Retinopathy Detection using Vision Transformer',
+    abstract:
+      'We propose a Vision Transformer trained on the EyePACS and APTOS datasets. Experimental results achieved 96.4% accuracy and AUC 0.98. However, generalization to low-resolution handheld fundus cameras remains a challenge.',
+  });
+  assert.ok(extracted.datasetUsed.includes('EyePACS'));
+  assert.ok(extracted.accuracy.includes('96.4%'));
+  assert.ok(extracted.researchGap.toLowerCase().includes('however') || extracted.researchGap.toLowerCase().includes('challenge'));
+
+  const offlineRes = await searchAcademicPapers('diabetic retinopathy', { useNetwork: false });
+  assert.ok(offlineRes.papers.length >= 1);
+  assert.ok(offlineRes.papers[0].scholarUrl.includes('scholar.google.com'));
+
+  const vb = new VirtualBrowser();
+  vb.setResearchResults('diabetic retinopathy', offlineRes);
+  const savedNote = vb.saveArticleAsResearchNote(vb.searchResults[0]);
+  assert.ok(savedNote.paperMeta);
+  assert.ok(savedNote.paperMeta.datasetUsed);
+  assert.ok(savedNote.paperMeta.accuracy);
+  assert.ok(savedNote.paperMeta.researchGap);
+  assert.ok(savedNote.paperMeta.scholarUrl.includes('scholar.google.com'));
 });
 
 test('HumanAgent processes chat messages and executes autonomous task', async () => {

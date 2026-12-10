@@ -124,6 +124,15 @@ export function createServerApp() {
     res.json({ deleted, notes: agent.browser.notes });
   });
 
+  app.post('/api/research', async (req, res) => {
+    const { topic } = req.body || {};
+    if (!topic || !String(topic).trim()) {
+      return res.status(400).json({ error: 'topic is required' });
+    }
+    const result = await agent.runResearchTopic(topic);
+    res.json(result);
+  });
+
   // Serve built frontend in production
   const distDir = path.join(rootDir, 'dist');
   app.use(express.static(distDir));

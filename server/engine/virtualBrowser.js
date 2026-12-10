@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { buildResearchPortalLinks, extractStructuredResearchFields } from './researchService.js';
 
 /**
  * Interactive Virtual Browser Environment (960 x 560 viewport)
@@ -73,6 +74,8 @@ export class VirtualBrowser {
     // Page-specific state
     this.searchQuery = '';
     this.searchResults = KNOWLEDGE_ARTICLES;
+    this.portalLinks = buildResearchPortalLinks('machine learning');
+    this.researchStatus = 'Ready — type a research topic to search OpenAlex, Semantic Scholar & arXiv';
     this.activeArticle = KNOWLEDGE_ARTICLES[0];
     this.scrollY = 0;
 
@@ -251,11 +254,7 @@ export class VirtualBrowser {
       return true;
     }
     if (elementId === 'saveToNotesBtn' && this.activeArticle) {
-      this.noteDraft = {
-        title: this.activeArticle.title,
-        body: `${this.activeArticle.summary}\n\nKey takeaway: ${this.activeArticle.paragraphs[0]}`,
-      };
-      this.saveDraftNote();
+      this.saveArticleAsResearchNote(this.activeArticle);
       return true;
     }
     if (elementId === 'noteTitle') {
@@ -334,7 +333,7 @@ export class VirtualBrowser {
     }
   }
 
-  addNote({ title, body, author = 'Saide' }) {
+  addNote({ title, body, author = 'Saide', paperMeta = null }) {
     const cleanTitle = String(title || '').trim() || 'Untitled Note';
     const cleanBody = String(body || '').trim();
     if (!cleanBody && cleanTitle === 'Untitled Note') return null;
@@ -343,11 +342,81 @@ export class VirtualBrowser {
       title: cleanTitle,
       body: cleanBody,
       author,
+      paperMeta,
       updatedAt: new Date().toISOString(),
     };
     this.notes.unshift(note);
     this.saveNotes();
     return note;
+  }
+
+  saveArticleAsResearchNote(article) {
+    if (!article) return null;
+    const isPaper = Boolean(article.datasetUsed || article.researchGap || article.accuracy || article.url);
+    if (!isPaper) {
+      return this.addNote({
+        title: article.title,
+        body: `${article.summary || ''}\n\nKey takeaway: ${(article.paragraphs && article.paragraphs[0]) || ''}`.trim(),
+        author: 'Saide',
+      });
+    }
+
+    const extracted = article.datasetUsed
+      ? article
+      : { ...article, ...extractStructuredResearchFields(article) };
+
+    const bodyLines = [
+      `Paper Title: ${article.title}`,
+      article.authors?.length ? `Authors: ${article.authors.join(', ')}${article.year ? ` (${article.year})` : ''}` : null,
+      `Source: ${article.venue || article.source || 'Academic Search'}`,
+      `Dataset Used: ${extracted.datasetUsed}`,
+      `Accuracy / Metrics: ${extracted.accuracy}`,
+      `Methodology: ${extracted.methodology}`,
+      `Key Findings: ${extracted.keyFindings}`,
+      `Research Gap: ${extracted.researchGap}`,
+      article.url ? `Paper Link: ${article.url}` : null,
+    ].filter(Boolean);
+
+    return this.addNote({
+      title: article.title,
+      body: bodyLines.join('\n'),
+      author: 'Saide',
+      paperMeta: {
+        url: article.url || '',
+        scholarUrl: article.scholarUrl || `https://scholar.google.com/scholar?q=${encodeURIComponent(article.title)}`,
+        pdfUrl: article.pdfUrl || '',
+        source: article.source || article.venue || '',
+        year: article.year || null,
+        authors: article.authors || [],
+        citations: article.citations ?? null,
+        datasetUsed: extracted.datasetUsed,
+        accuracy: extracted.accuracy,
+        methodology: extracted.methodology,
+        keyFindings: extracted.keyFindings,
+        researchGap: extracted.researchGap,
+      },
+    });
+  }
+
+  setResearchResults(topic, researchData) {
+    this.searchQuery = topic;
+    this.portalLinks = researchData.portalLinks || buildResearchPortalLinks(topic);
+    const liveNote =
+      researchData.liveSources?.length > 0
+        ? `Live results from ${researchData.liveSources.join(', ')}`
+        : 'Offline synthesis + direct Google Scholar / arXiv links';
+    this.researchStatus = `${researchData.papers.length} papers for "${topic}" (${liveNote})`;
+
+    this.searchResults = (researchData.papers || []).map((p) => ({
+      ...p,
+      summary: p.abstract || p.keyFindings || p.title,
+      paragraphs: [
+        p.abstract || p.keyFindings,
+        `Methodology: ${p.methodology}`,
+        `Dataset Used: ${p.datasetUsed} | Accuracy / Metrics: ${p.accuracy}`,
+        `Research Gap: ${p.researchGap}`,
+      ].filter(Boolean),
+    }));
   }
 
   deleteNote(id) {
@@ -373,6 +442,7 @@ export class VirtualBrowser {
   runSearch(query) {
     const q = (query || '').trim();
     this.searchQuery = q;
+    this.portalLinks = buildResearchPortalLinks(q || 'machine learning');
     if (!q) {
       this.searchResults = KNOWLEDGE_ARTICLES;
       return;
@@ -455,10 +525,11 @@ export class VirtualBrowser {
   getVisibleWordCount() {
     const tab = this.getActiveTab();
     if (tab.url.startsWith('browser://article/') && this.activeArticle) {
-      return this.activeArticle.paragraphs.join(' ').split(/\s+/).length;
+      const text = (this.activeArticle.paragraphs || [this.activeArticle.abstract || '']).join(' ');
+      return Math.max(15, text.split(/\s+/).length);
     }
     if (tab.url === 'browser://search') {
-      return this.searchResults.map((r) => r.title + ' ' + r.summary).join(' ').split(/\s+/).length;
+      return this.searchResults.map((r) => `${r.title} ${r.summary || ''}`).join(' ').split(/\s+/).length;
     }
     return 35;
   }
@@ -475,7 +546,9 @@ export class VirtualBrowser {
       scrollY: this.scrollY,
       pageData: {
         searchQuery: this.searchQuery,
-        searchResults: this.searchResults.slice(0, 4),
+        searchResults: this.searchResults.slice(0, 6),
+        portalLinks: this.portalLinks,
+        researchStatus: this.researchStatus,
         activeArticle: this.activeArticle,
         notes: this.notes.slice(0, 50),
         noteDraft: this.noteDraft,
