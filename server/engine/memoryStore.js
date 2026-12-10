@@ -165,10 +165,20 @@ export class MemoryStore {
     };
   }
 
-  clear() {
+  clear(withSeed = true) {
     this.episodic = [];
     this.semantic = [];
-    this.seedInitialMemories();
+    if (withSeed) {
+      this.seedInitialMemories();
+    } else {
+      this.save();
+    }
+  }
+
+  replaceAll({ episodic = [], semantic = [] } = {}) {
+    this.episodic = Array.isArray(episodic) ? [...episodic] : [];
+    this.semantic = Array.isArray(semantic) ? [...semantic] : [];
+    this.save();
   }
 
   getAll() {

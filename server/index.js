@@ -86,8 +86,9 @@ export function createServerApp() {
     } else if (action === 'stop') {
       agent.stopCurrentTask();
     } else if (action === 'clear_memories') {
-      agent.memory.clear();
-      agent.addThought('Cleared memory bank and started fresh.', 'system');
+      agent.memory.clear(false);
+      agent.syncActiveSession();
+      agent.addThought('Cleared memory bank for this chat.', 'system');
     }
     agent.broadcastState();
     res.json(agent.getFullSnapshot());
@@ -122,6 +123,44 @@ export function createServerApp() {
     const deleted = agent.browser.deleteNote(req.params.id);
     if (deleted) agent.broadcastState();
     res.json({ deleted, notes: agent.browser.notes });
+  });
+
+  // Multi-chat endpoints: list, create new chat, switch chat, delete chat (and its notes + memories)
+  app.get('/api/chats', (_req, res) => {
+    res.json({
+      activeChatId: agent.chatStore.activeChatId,
+      chats: agent.chatStore.getSummaryList(),
+    });
+  });
+
+  app.post('/api/chats', (_req, res) => {
+    const session = agent.createNewChat();
+    res.json({
+      session,
+      activeChatId: agent.chatStore.activeChatId,
+      chats: agent.chatStore.getSummaryList(),
+    });
+  });
+
+  app.post('/api/chats/:id/select', (req, res) => {
+    const session = agent.selectChat(req.params.id);
+    if (!session) {
+      return res.status(404).json({ error: 'Chat not found' });
+    }
+    res.json({
+      session,
+      activeChatId: agent.chatStore.activeChatId,
+      chats: agent.chatStore.getSummaryList(),
+    });
+  });
+
+  app.delete('/api/chats/:id', (req, res) => {
+    const result = agent.deleteChat(req.params.id);
+    res.json({
+      deleted: result.deleted,
+      activeChatId: agent.chatStore.activeChatId,
+      chats: agent.chatStore.getSummaryList(),
+    });
   });
 
   app.post('/api/research', async (req, res) => {

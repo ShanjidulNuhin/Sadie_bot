@@ -4,6 +4,7 @@ import { HumanStateEngine } from './humanState.js';
 import { MemoryStore } from './memoryStore.js';
 import { VirtualBrowser } from './virtualBrowser.js';
 import { BrainAdapter } from './brainAdapter.js';
+import { ChatStore } from './chatStore.js';
 import { searchAcademicPapers } from './researchService.js';
 import { searchImages } from './imageService.js';
 import { lookupKnowledge, parseKnowledgeQuery } from './knowledgeService.js';
@@ -35,10 +36,13 @@ export class HumanAgent extends EventEmitter {
     this.brain = new BrainAdapter();
 
     this.thoughts = [];
+    this.chatStore = new ChatStore(dataDir ? path.join(dataDir, 'chats.json') : null);
     this.chatHistory = [];
     this.pendingResearch = null; // { topic } when awaiting paper count (1-10)
     this.researchDialog = null;  // null | { step: 'confirm_help' | 'awaiting_topic' | 'awaiting_count', topic? }
     this.topicContext = { topic: null, kind: null, shownImageUrls: [], imagePage: 0 };
+
+    this.hydrateFromSession(this.chatStore.getActiveSession());
 
     this.actionQueue = Promise.resolve();
     this.isExecuting = false;
@@ -93,11 +97,84 @@ export class HumanAgent extends EventEmitter {
     };
     this.chatHistory.push(entry);
     if (this.chatHistory.length > 100) this.chatHistory.shift();
+    this.syncActiveSession();
     this.emit('chat', entry);
     return entry;
   }
 
+  hydrateFromSession(session) {
+    if (!session) return;
+    this.chatHistory = Array.isArray(session.messages) ? [...session.messages] : [];
+    this.memory.replaceAll(session.memories || { episodic: [], semantic: [] });
+    this.browser.replaceNotes(session.notes || []);
+    this.browser.replaceReviewedPapers(session.reviewedPapers || []);
+    this.topicContext = session.topicContext
+      ? { ...session.topicContext }
+      : { topic: null, kind: null, shownImageUrls: [], imagePage: 0 };
+    this.pendingResearch = session.pendingResearch || null;
+    this.researchDialog = session.researchDialog || null;
+  }
+
+  syncActiveSession() {
+    if (!this.chatStore) return;
+    this.chatStore.updateActiveSession({
+      messages: this.chatHistory,
+      memories: {
+        episodic: this.memory.episodic,
+        semantic: this.memory.semantic,
+      },
+      notes: this.browser.notes,
+      reviewedPapers: this.browser.reviewedPapers,
+      topicContext: this.topicContext,
+      pendingResearch: this.pendingResearch,
+      researchDialog: this.researchDialog,
+    });
+  }
+
+  createNewChat() {
+    this.syncActiveSession();
+    this.abortFlag = true;
+    this.state.currentTask = null;
+    this.state.activity = 'awake_idle';
+    const session = this.chatStore.createNewSession('New Chat');
+    this.hydrateFromSession(session);
+    this.addThought('Started a fresh chat session.', 'system');
+    this.broadcastState();
+    return session;
+  }
+
+  selectChat(chatId) {
+    this.syncActiveSession();
+    this.abortFlag = true;
+    this.state.currentTask = null;
+    this.state.activity = 'awake_idle';
+    const session = this.chatStore.selectSession(chatId);
+    if (!session) return null;
+    this.hydrateFromSession(session);
+    this.broadcastState();
+    return session;
+  }
+
+  deleteChat(chatId) {
+    this.syncActiveSession();
+    const targetId = chatId || this.chatStore.activeChatId;
+    const isDeletingActive = targetId === this.chatStore.activeChatId;
+    if (isDeletingActive) {
+      this.abortFlag = true;
+      this.state.currentTask = null;
+      this.state.activity = 'awake_idle';
+    }
+    const result = this.chatStore.deleteSession(targetId);
+    if (result.deleted && isDeletingActive) {
+      this.hydrateFromSession(result.activeSession);
+    }
+    this.addThought('Deleted conversation along with its notes and memories.', 'system');
+    this.broadcastState();
+    return result;
+  }
+
   broadcastState() {
+    this.syncActiveSession();
     this.emit('snapshot', this.getFullSnapshot());
   }
 
@@ -109,6 +186,8 @@ export class HumanAgent extends EventEmitter {
       memories: this.memory.getAll(),
       thoughts: this.thoughts.slice(0, 25),
       chat: this.chatHistory.slice(-40),
+      chats: this.chatStore.getSummaryList(),
+      activeChatId: this.chatStore.activeChatId,
       pendingResearch: this.pendingResearch,
       researchDialog: this.researchDialog,
     };

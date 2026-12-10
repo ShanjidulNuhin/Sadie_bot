@@ -387,3 +387,40 @@ test('extractRequestedCount and BrainAdapter honor requested count and default t
   assert.equal(bareTenMore.actions[0]?.query.toLowerCase(), 'sadie sink');
   assert.equal(bareTenMore.actions[0]?.count, 10);
 });
+
+test('Multi-chat isolation: creating new chat and deleting a chat removes only that chat notes & memories', async () => {
+  const agent = new HumanAgent();
+  const chat1Id = agent.chatStore.activeChatId;
+
+  // Populate Chat 1 with memory, note, and message
+  await agent.receiveUserMessage('Hi, my name is Sam and I really like astronomy');
+  agent.browser.addNote({ title: 'Chat 1 Note', body: 'Astronomy observations', author: 'User' });
+  agent.syncActiveSession();
+
+  assert.ok(agent.memory.semantic.some((s) => s.value.includes('Sam')));
+  assert.equal(agent.browser.notes.length, 1);
+
+  // Create Chat 2 -> starts empty, Chat 1 untouched
+  const chat2 = agent.createNewChat();
+  assert.notEqual(chat2.id, chat1Id);
+  assert.equal(agent.chatHistory.length, 0);
+  assert.equal(agent.browser.notes.length, 0);
+  assert.equal(agent.memory.semantic.length, 0);
+
+  // Populate Chat 2
+  await agent.receiveUserMessage('Hi, my name is Leo');
+  agent.browser.addNote({ title: 'Chat 2 Note', body: 'Temporary note', author: 'User' });
+  agent.syncActiveSession();
+  assert.ok(agent.memory.semantic.some((s) => s.value.includes('Leo')));
+
+  // Delete Chat 2 -> Chat 2 messages/notes/memories gone; Chat 1 memories & notes remain intact
+  const delRes = agent.deleteChat(chat2.id);
+  assert.equal(delRes.deleted, true);
+  assert.equal(agent.chatStore.activeChatId, chat1Id);
+  assert.ok(agent.memory.semantic.some((s) => s.value.includes('Sam')), 'Previous chat memory should remain');
+  assert.equal(agent.memory.semantic.some((s) => s.value.includes('Leo')), false, 'Deleted chat memory should be gone');
+  assert.ok(agent.browser.notes.some((n) => n.title === 'Chat 1 Note'));
+  assert.equal(agent.browser.notes.some((n) => n.title === 'Chat 2 Note'), false);
+
+  agent.stopLoop();
+});

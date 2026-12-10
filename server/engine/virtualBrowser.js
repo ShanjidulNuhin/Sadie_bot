@@ -598,6 +598,16 @@ export class VirtualBrowser {
     return false;
   }
 
+  replaceNotes(notes) {
+    this.notes = Array.isArray(notes) ? [...notes] : [];
+    this.saveNotes();
+  }
+
+  replaceReviewedPapers(reviewed) {
+    this.reviewedPapers = Array.isArray(reviewed) ? [...reviewed] : [];
+    this.saveReviewedPapers();
+  }
+
   saveDraftNote() {
     if (!this.noteDraft.title.trim() && !this.noteDraft.body.trim()) return;
     this.addNote({

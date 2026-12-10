@@ -83,6 +83,7 @@ export default function App() {
   const [showNewNote, setShowNewNote] = useState(false);
   const [newNoteForm, setNewNoteForm] = useState({ title: '', body: '' });
   const [lightbox, setLightbox] = useState(null); // { images: [...], index: number } | null
+  const [deleteConfirmChatId, setDeleteConfirmChatId] = useState(null);
   const touchStartXRef = useRef(null);
 
   const [brainForm, setBrainForm] = useState({
@@ -197,8 +198,10 @@ export default function App() {
   // Load available browser TTS voices + Esc/Arrow keys listener for big-screen image lightbox
   useEffect(() => {
     const onKeyDown = (e) => {
-      if (e.key === 'Escape') setLightbox(null);
-      else if (e.key === 'ArrowLeft') prevLightboxImage();
+      if (e.key === 'Escape') {
+        setLightbox(null);
+        setDeleteConfirmChatId(null);
+      } else if (e.key === 'ArrowLeft') prevLightboxImage();
       else if (e.key === 'ArrowRight') nextLightboxImage();
     };
     window.addEventListener('keydown', onKeyDown);
@@ -341,6 +344,28 @@ export default function App() {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ elementId }),
     });
+  };
+
+  const createNewChat = async () => {
+    lastSeenMsgIdRef.current = null;
+    await fetch('/api/chats', { method: 'POST' });
+    setRightTab('chat');
+  };
+
+  const selectChatSession = async (chatId) => {
+    if (!chatId || chatId === snapshot?.activeChatId) return;
+    lastSeenMsgIdRef.current = null;
+    isNearBottomRef.current = true;
+    await fetch(`/api/chats/${encodeURIComponent(chatId)}/select`, { method: 'POST' });
+  };
+
+  const confirmDeleteChat = async () => {
+    if (!deleteConfirmChatId) return;
+    const targetId = deleteConfirmChatId;
+    setDeleteConfirmChatId(null);
+    lastSeenMsgIdRef.current = null;
+    isNearBottomRef.current = true;
+    await fetch(`/api/chats/${encodeURIComponent(targetId)}`, { method: 'DELETE' });
   };
 
   const copyToClipboard = async (text, id) => {
@@ -676,6 +701,37 @@ export default function App() {
 
             {rightTab === 'chat' && (
               <>
+                <div className="chat-session-bar">
+                  <select
+                    className="chat-select"
+                    value={snapshot?.activeChatId || ''}
+                    onChange={(e) => selectChatSession(e.target.value)}
+                    title="Switch between conversations"
+                  >
+                    {(snapshot?.chats || []).map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.title} ({c.messageCount})
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    className="pill-btn"
+                    onClick={createNewChat}
+                    title="Start a new chat (keeps previous chats & memories)"
+                  >
+                    <Plus size={13} /> New Chat
+                  </button>
+                  <button
+                    type="button"
+                    className="pill-btn danger"
+                    onClick={() => setDeleteConfirmChatId(snapshot?.activeChatId || (snapshot?.chats?.[0]?.id ?? null))}
+                    title="Delete current chat, its notes, and its memories"
+                  >
+                    <Trash2 size={13} /> Delete
+                  </button>
+                </div>
+
                 <div className="chat-list" ref={chatListRef} onScroll={handleChatScroll}>
                   {(snapshot?.chat || []).map((m) => (
                     <div key={m.id} className={`chat-bubble ${m.sender}`}>
@@ -1132,6 +1188,34 @@ export default function App() {
           </div>
         );
       })()}
+      {/* Delete Chat Confirmation Warning Modal */}
+      {deleteConfirmChatId && (
+        <div className="lightbox-overlay" onClick={() => setDeleteConfirmChatId(null)}>
+          <div className="confirm-modal" onClick={(e) => e.stopPropagation()}>
+            <div className="confirm-title">Delete Conversation</div>
+            <p className="confirm-text">
+              If delete this chat all memories will delete forever. Are you sure want to delete the conversation?
+            </p>
+            <div className="confirm-actions">
+              <button
+                type="button"
+                className="pill-btn"
+                onClick={() => setDeleteConfirmChatId(null)}
+              >
+                No
+              </button>
+              <button
+                type="button"
+                className="pill-btn danger"
+                style={{ background: 'rgba(239, 68, 68, 0.2)', fontWeight: 700 }}
+                onClick={confirmDeleteChat}
+              >
+                Yes
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

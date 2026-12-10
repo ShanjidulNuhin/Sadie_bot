@@ -807,6 +807,54 @@ body {
   color: rgba(255, 255, 255, 0.45);
 }
 
+/* Multi-Chat Session Bar & Delete Warning Modal */
+.chat-session-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+.chat-select {
+  flex: 1;
+  min-width: 0;
+  background: #0d1322;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 6px 8px;
+  color: var(--text);
+  font-size: 12px;
+}
+
+.confirm-modal {
+  width: min(420px, 92vw);
+  background: var(--panel);
+  border: 1px solid rgba(239, 68, 68, 0.45);
+  border-radius: 14px;
+  padding: 18px;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.7);
+}
+
+.confirm-title {
+  font-size: 15px;
+  font-weight: 700;
+  color: #fca5a5;
+  margin-bottom: 8px;
+}
+
+.confirm-text {
+  margin: 0 0 16px 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--text);
+}
+
+.confirm-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
 @media (max-width: 1120px) {
   .main-grid {
     grid-template-columns: 1fr;
