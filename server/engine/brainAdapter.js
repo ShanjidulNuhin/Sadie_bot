@@ -234,7 +234,7 @@ Respond ONLY with valid JSON matching:
       };
     }
 
-    // 6. Academic Research + Structured Notes workflow
+    // 6. Academic Research -> Ask user how many papers to review (1-10)
     const researchMatch =
       text.match(/(?:research|search|look up|find out about|read about|browse|find papers on|papers on|google scholar|literature review on|survey on)\s+(.+)/i);
     if (researchMatch) {
@@ -244,16 +244,12 @@ Respond ONLY with valid JSON matching:
         .trim()
         .replace(/[.!?]+$/, '');
       if (!topic) topic = 'modern solar panels';
-      const shouldSaveNote = /\b(note|summarize|summary|write|dataset|accuracy|gap|paper|scholar)\b/.test(lower) || personality.conscientiousness > 0.5;
 
-      const actions = [{ type: 'search_and_read', query: topic, saveStructuredNotes: shouldSaveNote }];
-      if (shouldSaveNote) {
-        actions.push({ type: 'save_article_to_notes' });
-      }
       return {
-        thought: `Searching academic papers on "${topic}" to extract Dataset used, Accuracy, and Research gaps.`,
-        reply: `${moodTone}On it! I'll search scholarly repositories for "${topic}", generate direct Google Scholar & paper links, and save structured notes (Dataset used, Accuracy, Research gap) in the Notes section.`,
-        actions,
+        askResearchTopic: topic,
+        thought: `User wants to research "${topic}". Asking how many papers (1-10) to review first.`,
+        reply: `How many papers you want me to review? (Minimum 1, maximum 10)`,
+        actions: [],
       };
     }
 

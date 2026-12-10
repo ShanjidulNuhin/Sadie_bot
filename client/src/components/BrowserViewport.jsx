@@ -119,7 +119,7 @@ export default function BrowserViewport({ browser, activity, onDirectClick }) {
               )}
 
               <div style={{ display: 'flex', flexDirection: 'column', gap: 9 }}>
-                {(pageData.searchResults || []).slice(0, 4).map((res) => (
+                {(pageData.searchResults || []).slice(0, 10).map((res) => (
                   <div
                     key={res.id}
                     onClick={() => clickElement(`result:${res.id}`)}

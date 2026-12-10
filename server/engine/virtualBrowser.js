@@ -1,6 +1,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { buildResearchPortalLinks, extractStructuredResearchFields } from './researchService.js';
+import {
+  buildResearchPortalLinks,
+  extractStructuredResearchFields,
+  normalizePaperTitle,
+  normalizePaperUrl,
+} from './researchService.js';
 
 /**
  * Interactive Virtual Browser Environment (960 x 560 viewport)
@@ -58,8 +63,10 @@ const KNOWLEDGE_ARTICLES = [
 ];
 
 export class VirtualBrowser {
-  constructor({ notesFilePath = null } = {}) {
+  constructor({ notesFilePath = null, reviewedFilePath = null } = {}) {
     this.notesFilePath = notesFilePath;
+    this.reviewedFilePath =
+      reviewedFilePath || (notesFilePath ? path.join(path.dirname(notesFilePath), 'reviewed_papers.json') : null);
     this.viewport = { width: 960, height: 560 };
     this.cursor = { x: 480, y: 280, clicking: false, hoveringId: null };
     this.cursorTrail = [];
@@ -89,6 +96,8 @@ export class VirtualBrowser {
       },
     ];
     this.loadNotes();
+    this.reviewedPapers = [];
+    this.loadReviewedPapers();
     this.noteDraft = { title: '', body: '' };
 
     this.tasks = [
@@ -158,13 +167,13 @@ export class VirtualBrowser {
     if (url === 'browser://search') {
       elements.push({ id: 'searchInput', kind: 'input', label: 'Search bar', x: 160, y: 146, w: 510, h: 42 });
       elements.push({ id: 'searchBtn', kind: 'button', label: 'Search', x: 682, y: 146, w: 118, h: 42 });
-      this.searchResults.slice(0, 4).forEach((res, idx) => {
+      this.searchResults.slice(0, 10).forEach((res, idx) => {
         elements.push({
           id: `result:${res.id}`,
           kind: 'link',
           label: res.title,
           x: 160,
-          y: 222 + idx * 78,
+          y: 222 + Math.min(idx, 3) * 78,
           w: 640,
           h: 64,
         });
@@ -350,6 +359,68 @@ export class VirtualBrowser {
     return note;
   }
 
+  loadReviewedPapers() {
+    if (!this.reviewedFilePath) return;
+    try {
+      if (fs.existsSync(this.reviewedFilePath)) {
+        const parsed = JSON.parse(fs.readFileSync(this.reviewedFilePath, 'utf8'));
+        if (Array.isArray(parsed)) {
+          this.reviewedPapers = parsed;
+        }
+      }
+    } catch {
+      this.reviewedPapers = [];
+    }
+  }
+
+  saveReviewedPapers() {
+    if (!this.reviewedFilePath) return;
+    try {
+      fs.mkdirSync(path.dirname(this.reviewedFilePath), { recursive: true });
+      fs.writeFileSync(this.reviewedFilePath, JSON.stringify(this.reviewedPapers, null, 2), 'utf8');
+    } catch {
+      // Non-fatal persistence failure
+    }
+  }
+
+  getReviewedSets() {
+    const urls = new Set();
+    const titles = new Set();
+
+    for (const r of this.reviewedPapers) {
+      if (r.url) urls.add(normalizePaperUrl(r.url));
+      if (r.pdfUrl) urls.add(normalizePaperUrl(r.pdfUrl));
+      if (r.title) titles.add(normalizePaperTitle(r.title));
+    }
+    for (const n of this.notes) {
+      if (n.paperMeta?.url) urls.add(normalizePaperUrl(n.paperMeta.url));
+      if (n.paperMeta?.pdfUrl) urls.add(normalizePaperUrl(n.paperMeta.pdfUrl));
+      if (n.paperMeta && n.title) titles.add(normalizePaperTitle(n.title));
+    }
+
+    return { excludeUrls: Array.from(urls), excludeTitles: Array.from(titles) };
+  }
+
+  markPaperReviewed(paper) {
+    if (!paper) return;
+    const normTitle = normalizePaperTitle(paper.title);
+    const normUrl = normalizePaperUrl(paper.url);
+    const exists = this.reviewedPapers.some(
+      (r) =>
+        (normTitle && normalizePaperTitle(r.title) === normTitle) ||
+        (normUrl && normalizePaperUrl(r.url) === normUrl)
+    );
+    if (!exists) {
+      this.reviewedPapers.unshift({
+        title: paper.title,
+        url: paper.url || '',
+        pdfUrl: paper.pdfUrl || '',
+        reviewedAt: new Date().toISOString(),
+      });
+      this.saveReviewedPapers();
+    }
+  }
+
   saveArticleAsResearchNote(article) {
     if (!article) return null;
     const isPaper = Boolean(article.datasetUsed || article.researchGap || article.accuracy || article.url);
@@ -377,7 +448,7 @@ export class VirtualBrowser {
       article.url ? `Paper Link: ${article.url}` : null,
     ].filter(Boolean);
 
-    return this.addNote({
+    const saved = this.addNote({
       title: article.title,
       body: bodyLines.join('\n'),
       author: 'Saide',
@@ -396,6 +467,8 @@ export class VirtualBrowser {
         researchGap: extracted.researchGap,
       },
     });
+    this.markPaperReviewed(article);
+    return saved;
   }
 
   setResearchResults(topic, researchData) {
@@ -546,7 +619,7 @@ export class VirtualBrowser {
       scrollY: this.scrollY,
       pageData: {
         searchQuery: this.searchQuery,
-        searchResults: this.searchResults.slice(0, 6),
+        searchResults: this.searchResults.slice(0, 10),
         portalLinks: this.portalLinks,
         researchStatus: this.researchStatus,
         activeArticle: this.activeArticle,

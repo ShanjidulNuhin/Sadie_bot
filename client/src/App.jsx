@@ -305,6 +305,7 @@ export default function App() {
     const topic = researchTopic.trim();
     if (!topic) return;
     setResearchTopic('');
+    setRightTab('chat');
     await fetch('/api/research', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -598,13 +599,31 @@ export default function App() {
                   <div ref={chatEndRef} />
                 </div>
 
-                <div className="quick-prompts">
-                  {QUICK_TASKS.map((q) => (
-                    <button key={q} className="quick-chip" onClick={() => sendMessage(q)}>
-                      {q}
-                    </button>
-                  ))}
-                </div>
+                {snapshot?.pendingResearch ? (
+                  <div className="quick-prompts" style={{ alignItems: 'center' }}>
+                    <span style={{ fontSize: 11, color: '#a5f3fc', fontWeight: 600, marginRight: 4 }}>
+                      Papers (1-10):
+                    </span>
+                    {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((num) => (
+                      <button
+                        key={num}
+                        className="quick-chip"
+                        style={{ borderColor: '#6366f1', color: '#e0e7ff', fontWeight: 700 }}
+                        onClick={() => sendMessage(String(num))}
+                      >
+                        {num}
+                      </button>
+                    ))}
+                  </div>
+                ) : (
+                  <div className="quick-prompts">
+                    {QUICK_TASKS.map((q) => (
+                      <button key={q} className="quick-chip" onClick={() => sendMessage(q)}>
+                        {q}
+                      </button>
+                    ))}
+                  </div>
+                )}
 
                 <form
                   className="chat-input-row"
@@ -616,7 +635,11 @@ export default function App() {
                   <input
                     value={inputText}
                     onChange={(e) => setInputText(e.target.value)}
-                    placeholder="Talk or give a browser task..."
+                    placeholder={
+                      snapshot?.pendingResearch
+                        ? 'Enter number of papers (1 - 10)...'
+                        : 'Talk or give a browser task...'
+                    }
                   />
                   <button
                     type="button"

@@ -134,11 +134,51 @@ test('researchService extracts Dataset, Accuracy, and Research Gap and builds po
   assert.ok(savedNote.paperMeta.scholarUrl.includes('scholar.google.com'));
 });
 
-test('HumanAgent processes chat messages and executes autonomous task', async () => {
+test('HumanAgent starts with empty chat and enforces 1-10 paper count + skips already-reviewed papers', async () => {
   const agent = new HumanAgent();
+  assert.equal(agent.chatHistory.length, 0, 'Chat should have no inbuilt initial message');
+
+  // Task workflow still works
   const res = await agent.receiveUserMessage('Add a task: Test the human simulator');
   assert.ok(res.reply.text.length > 0);
   await agent.actionQueue;
   assert.ok(agent.browser.tasks.some((t) => t.text.includes('Test the human simulator')));
+
+  // Research topic triggers "How many papers you want me to review?"
+  const askRes = await agent.runResearchTopic('diabetic retinopathy');
+  assert.equal(askRes.awaitingCount, true);
+  assert.ok(askRes.reply.text.includes('How many papers you want me to review?'));
+
+  // Invalid counts (<1 or >10) should be rejected
+  const invalidHigh = await agent.receiveUserMessage('12');
+  assert.equal(invalidHigh.awaitingCount, true);
+  const invalidLow = await agent.receiveUserMessage('0');
+  assert.equal(invalidLow.awaitingCount, true);
+
+  // Valid count (2) reviews 2 unique papers
+  const valid = await agent.receiveUserMessage('2');
+  assert.equal(valid.startedResearch.count, 2);
+  await agent.actionQueue;
+
+  const firstRoundNotes = agent.browser.notes.filter((n) => n.paperMeta);
+  assert.equal(firstRoundNotes.length, 2);
+  const firstTitles = new Set(firstRoundNotes.map((n) => n.title));
+  const firstUrls = new Set(firstRoundNotes.map((n) => n.paperMeta.url));
+  assert.equal(firstTitles.size, 2);
+
+  // Second request on same topic should skip the 2 already-reviewed papers and find 2 different ones
+  await agent.runResearchTopic('diabetic retinopathy');
+  const valid2 = await agent.receiveUserMessage('2');
+  assert.equal(valid2.startedResearch.count, 2);
+  await agent.actionQueue;
+
+  const allPaperNotes = agent.browser.notes.filter((n) => n.paperMeta);
+  assert.equal(allPaperNotes.length, 4);
+  const uniqueTitles = new Set(allPaperNotes.map((n) => n.title));
+  const uniqueUrls = new Set(allPaperNotes.map((n) => n.paperMeta.url));
+  assert.equal(uniqueTitles.size, 4, 'Should never review the same paper title twice');
+  assert.equal(uniqueUrls.size, 4, 'Should skip already-reviewed paper links and pick new ones');
+  assert.ok(firstTitles.size === 2 && firstUrls.size === 2);
+
   agent.stopLoop();
 });

@@ -33,15 +33,8 @@ export class HumanAgent extends EventEmitter {
     this.brain = new BrainAdapter();
 
     this.thoughts = [];
-    this.chatHistory = [
-      {
-        id: 'msg-welcome',
-        sender: 'human',
-        text: `Hi! I'm ${this.state.personality.name}. You can watch my cursor, mood, energy, and inner thoughts live — or ask me to research something, add tasks, take notes, or just chat.`,
-        mood: this.state.getMood(),
-        timestamp: new Date().toISOString(),
-      },
-    ];
+    this.chatHistory = [];
+    this.pendingResearch = null; // { topic } when awaiting paper count (1-10)
 
     this.actionQueue = Promise.resolve();
     this.isExecuting = false;
@@ -111,6 +104,7 @@ export class HumanAgent extends EventEmitter {
       memories: this.memory.getAll(),
       thoughts: this.thoughts.slice(0, 25),
       chat: this.chatHistory.slice(-40),
+      pendingResearch: this.pendingResearch,
     };
   }
 
@@ -127,6 +121,56 @@ export class HumanAgent extends EventEmitter {
     this.state.activity = 'thinking';
     this.broadcastState();
 
+    // If awaiting paper count (1-10) for a pending research topic
+    if (this.pendingResearch) {
+      if (/^(cancel|stop|nevermind|no)$/i.test(clean)) {
+        this.pendingResearch = null;
+        this.state.activity = 'awake_idle';
+        const replyMsg = this.addChatMessage('human', 'Okay, cancelled that research request.');
+        this.broadcastState();
+        return { reply: replyMsg, cancelled: true };
+      }
+
+      const numMatch = clean.match(/-?\d+/);
+      if (!numMatch) {
+        this.state.activity = 'awake_idle';
+        const replyMsg = this.addChatMessage(
+          'human',
+          'Please enter a number between 1 and 10 (minimum 1, maximum 10). How many papers you want me to review?'
+        );
+        this.broadcastState();
+        return { reply: replyMsg, awaitingCount: true };
+      }
+
+      const count = parseInt(numMatch[0], 10);
+      if (Number.isNaN(count) || count < 1 || count > 10) {
+        this.state.activity = 'awake_idle';
+        const replyMsg = this.addChatMessage(
+          'human',
+          'Minimum is 1 and maximum is 10 papers. Please enter a number from 1 to 10.'
+        );
+        this.broadcastState();
+        return { reply: replyMsg, awaitingCount: true };
+      }
+
+      const { topic } = this.pendingResearch;
+      this.pendingResearch = null;
+      this.addThought(`Starting search on "${topic}" to review ${count} unreviewed paper(s).`, 'reasoning');
+      const replyMsg = this.addChatMessage(
+        'human',
+        `Searching for "${topic}" and reviewing ${count} new paper${count > 1 ? 's' : ''} (skipping any already-reviewed papers).`
+      );
+      this.enqueueActions(
+        [
+          { type: 'search_and_read', query: topic, paperCount: count, saveStructuredNotes: true },
+          { type: 'save_article_to_notes' },
+        ],
+        `Research (${count} papers): ${topic}`
+      );
+      this.broadcastState();
+      return { reply: replyMsg, startedResearch: { topic, count } };
+    }
+
     const memories = this.memory.recall(clean, 6);
     const plan = await this.brain.thinkAndPlan({
       userMessage: clean,
@@ -136,6 +180,10 @@ export class HumanAgent extends EventEmitter {
     });
 
     this.addThought(plan.thought, 'reasoning');
+
+    if (plan.askResearchTopic) {
+      this.pendingResearch = { topic: plan.askResearchTopic };
+    }
 
     // Simulate natural human reading/formulation pause before replying
     await sleep(320 + Math.random() * 420);
@@ -207,6 +255,7 @@ export class HumanAgent extends EventEmitter {
     switch (action.type) {
       case 'search_and_read':
         await this.actSearchAndRead(action.query || 'solar panels', {
+          paperCount: action.paperCount || 1,
           saveStructuredNotes: Boolean(action.saveStructuredNotes),
         });
         break;
@@ -283,8 +332,9 @@ export class HumanAgent extends EventEmitter {
     }
   }
 
-  async actSearchAndRead(query, { saveStructuredNotes = true } = {}) {
-    this.addThought(`Searching academic databases & Google Scholar links for "${query}".`, 'action');
+  async actSearchAndRead(query, { paperCount = 1, saveStructuredNotes = true } = {}) {
+    const count = Math.max(1, Math.min(10, Number(paperCount) || 1));
+    this.addThought(`Searching academic databases & Google Scholar links for "${query}" (${count} paper(s)).`, 'action');
     await this.humanMoveAndClick('tab:tab-1');
     if (this.browser.getActiveTab().url.startsWith('browser://article/')) {
       await this.humanMoveAndClick('backToSearch');
@@ -294,49 +344,76 @@ export class HumanAgent extends EventEmitter {
     await sleep(180 + Math.random() * 160);
     await this.humanMoveAndClick('searchBtn');
 
-    // Fetch live scholarly papers from OpenAlex, Semantic Scholar & arXiv (with offline fallback)
-    const researchData = await searchAcademicPapers(query, { limit: 5 });
+    // Exclude any already-reviewed papers so we never review the same paper twice
+    const { excludeUrls, excludeTitles } = this.browser.getReviewedSets();
+    const researchData = await searchAcademicPapers(query, {
+      limit: count,
+      excludeUrls,
+      excludeTitles,
+    });
     this.browser.setResearchResults(query, researchData);
     this.emit('browser', this.browser.getSnapshot());
 
-    const srcLabel =
-      researchData.liveSources.length > 0
-        ? researchData.liveSources.join(', ')
-        : 'curated academic index + portal links';
-    this.addThought(
-      `Found ${researchData.papers.length} relevant papers (${srcLabel}). Scanning titles & abstracts...`,
-      'reasoning'
-    );
+    if (researchData.skippedCount > 0) {
+      this.addThought(
+        `Skipped ${researchData.skippedCount} already-reviewed paper(s) and found ${researchData.papers.length} new paper(s).`,
+        'reasoning'
+      );
+    } else {
+      const srcLabel =
+        researchData.liveSources.length > 0
+          ? researchData.liveSources.join(', ')
+          : 'curated academic index + portal links';
+      this.addThought(
+        `Found ${researchData.papers.length} new paper(s) (${srcLabel}). Reviewing them one by one...`,
+        'reasoning'
+      );
+    }
 
     // Read search results like a human scanning the page
     this.state.activity = 'reading';
     this.broadcastState();
-    const skimDelay = calculateReadingDelayMs(30, this.state.getBehaviorModifiers());
+    const skimDelay = calculateReadingDelayMs(25, this.state.getBehaviorModifiers());
     await sleep(skimDelay);
 
-    const topResult = this.browser.searchResults[0];
-    if (topResult) {
-      this.addThought(`Opening "${topResult.title}" to extract Dataset, Accuracy & Research Gap.`, 'action');
-      await this.humanMoveAndClick(`result:${topResult.id}`);
-      this.state.activity = 'reading';
-      this.broadcastState();
-      const readMs = calculateReadingDelayMs(
-        this.browser.getVisibleWordCount(),
-        this.state.getBehaviorModifiers()
-      );
-      await sleep(readMs);
-      this.state.applyEvent('discovery', 0.9);
+    const papersToReview = researchData.papers.slice(0, count);
+    let reviewedCount = 0;
+
+    for (let i = 0; i < papersToReview.length; i++) {
+      if (this.abortFlag) break;
+      const paper = papersToReview[i];
+
+      // Visually open the first few results in the browser viewport so user sees natural reading
+      if (i < 4) {
+        this.addThought(`Reviewing paper ${i + 1}/${papersToReview.length}: "${paper.title}".`, 'action');
+        await this.humanMoveAndClick(`result:${paper.id}`);
+        this.state.activity = 'reading';
+        this.broadcastState();
+        const readMs = Math.min(1400, calculateReadingDelayMs(this.browser.getVisibleWordCount(), this.state.getBehaviorModifiers()));
+        await sleep(readMs);
+      } else {
+        this.addThought(`Reviewing paper ${i + 1}/${papersToReview.length}: "${paper.title}".`, 'action');
+        await sleep(320);
+      }
+
+      if (saveStructuredNotes) {
+        this.browser.saveArticleAsResearchNote(paper);
+        reviewedCount += 1;
+        this.broadcastState();
+      }
+      this.state.applyEvent('discovery', 0.5);
+
+      if (i < 3 && i + 1 < papersToReview.length) {
+        await this.humanMoveAndClick('backToSearch');
+      }
     }
 
-    if (saveStructuredNotes && researchData.papers.length > 0) {
-      // Save structured research notes for up to top 2 papers so the user gets rich findings
-      const papersToSave = researchData.papers.slice(0, 2);
-      for (const paper of papersToSave.reverse()) {
-        this.browser.saveArticleAsResearchNote(paper);
-      }
-      this.addThought(
-        `Saved structured research notes (Dataset used, Accuracy, Research gap & Paper links) for ${papersToSave.length} paper(s).`,
-        'action'
+    if (saveStructuredNotes && reviewedCount > 0) {
+      this.addChatMessage(
+        'human',
+        `Finished reviewing ${reviewedCount} new paper${reviewedCount > 1 ? 's' : ''} on "${query}"${
+          researchData.skippedCount > 0 ? ` (skipped ${researchData.skippedCount} already-reviewed paper${researchData.skippedCount > 1 ? 's' : ''})` : ''
+        }. Saved structured notes with paper links in the Notes section!`
       );
       this.broadcastState();
     }
@@ -344,7 +421,6 @@ export class HumanAgent extends EventEmitter {
 
   async actSaveArticleToNotes() {
     if (!this.browser.getActiveTab().url.startsWith('browser://article/')) return;
-    // Avoid duplicating if actSearchAndRead already saved structured paper notes for this article
     const currentTitle = this.browser.activeArticle?.title;
     const alreadySaved = currentTitle && this.browser.notes.some((n) => n.title === currentTitle);
     if (!alreadySaved) {
@@ -360,16 +436,15 @@ export class HumanAgent extends EventEmitter {
     const clean = String(topic || '').trim();
     if (!clean) return null;
     this.state.applyEvent('user_message', 1);
-    this.addThought(`Starting structured literature search on "${clean}".`, 'reasoning');
-    this.addChatMessage(
+    this.pendingResearch = { topic: clean };
+    this.addChatMessage('user', `Research topic: ${clean}`);
+    this.addThought(`User added research topic "${clean}". Waiting for paper count (1-10).`, 'reasoning');
+    const promptMsg = this.addChatMessage(
       'human',
-      `Researching "${clean}" across academic repositories (OpenAlex, Semantic Scholar, arXiv & Google Scholar links). I'll extract datasets, accuracy metrics, and research gaps into the Notes section!`
+      'How many papers you want me to review? (Minimum 1, maximum 10)'
     );
-    this.enqueueActions(
-      [{ type: 'search_and_read', query: clean, saveStructuredNotes: true }, { type: 'save_article_to_notes' }],
-      `Research topic: ${clean}`
-    );
-    return { started: true, topic: clean };
+    this.broadcastState();
+    return { awaitingCount: true, topic: clean, reply: promptMsg };
   }
 
   async actWriteNote(title, body) {
@@ -417,6 +492,7 @@ export class HumanAgent extends EventEmitter {
       this.addThought(`Got a bit bored — feeling curious about "${topic}".`, 'proactive');
       this.enqueueActions([{ type: 'search_and_read', query: topic }], `Curious browsing: ${topic}`);
     } else if (trigger.type === 'check_in') {
+      if (this.chatHistory.length === 0) return;
       const mood = this.state.getMood();
       this.addThought('Decided to say hello since things have been quiet.', 'proactive');
       this.addChatMessage(
