@@ -47,7 +47,7 @@ export class HumanStateEngine {
     this.currentTask = null;
     this.lastInteractionAt = Date.now();
     this.lastProactiveAt = Date.now();
-    this.proactiveEnabled = true;
+    this.proactiveEnabled = initialConfig.proactiveEnabled ?? false;
     this.tickCount = 0;
   }
 

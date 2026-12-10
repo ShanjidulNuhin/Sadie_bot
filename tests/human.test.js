@@ -272,3 +272,12 @@ test('knowledgeService and BrainAdapter route factual & movie-list queries inste
   const twoLine = formatToTwoLines('Sentence one is short. Sentence two is clear. Sentence three should be trimmed.', 2);
   assert.equal(twoLine, 'Sentence one is short. Sentence two is clear.');
 });
+
+test('HumanStateEngine does not proactively search or answer without user input by default', () => {
+  const state = new HumanStateEngine();
+  assert.equal(state.proactiveEnabled, false);
+  state.lastInteractionAt = Date.now() - 120_000;
+  state.lastProactiveAt = Date.now() - 120_000;
+  state.boredom = 0.9;
+  assert.equal(state.shouldActProactively(), null);
+});

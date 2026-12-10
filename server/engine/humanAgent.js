@@ -661,6 +661,7 @@ export class HumanAgent extends EventEmitter {
   }
 
   handleProactiveTrigger(trigger) {
+    if (!this.state.proactiveEnabled) return;
     if (trigger.type === 'take_break') {
       this.addThought(trigger.reason, 'proactive');
       this.enqueueActions([{ type: 'take_rest' }], 'Self-care rest break');
