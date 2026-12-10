@@ -540,6 +540,76 @@ body {
   font-size: 12px;
 }
 
+/* Notes Section */
+.note-search-input {
+  flex: 1;
+  min-width: 110px;
+  background: #0d1322;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 6px 10px;
+  color: var(--text);
+  font-size: 12px;
+}
+
+.new-note-form {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 9px;
+  border-radius: 9px;
+  background: var(--panel-2);
+  border: 1px solid var(--border);
+}
+
+.new-note-form input,
+.new-note-form textarea {
+  background: #0d1322;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  padding: 7px 9px;
+  color: var(--text);
+  font-size: 12px;
+  font-family: inherit;
+  resize: vertical;
+}
+
+.note-card {
+  padding: 10px;
+  border-radius: 10px;
+  background: var(--panel-2);
+  border: 1px solid var(--border);
+  margin-bottom: 8px;
+}
+
+.note-card-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.note-card-title {
+  font-weight: 700;
+  font-size: 13px;
+  color: #e0e7ff;
+}
+
+.note-card-meta {
+  font-size: 10px;
+  color: var(--muted);
+  margin-top: 2px;
+}
+
+.note-card-body {
+  font-size: 12px;
+  line-height: 1.5;
+  color: #cbd5e1;
+  white-space: pre-wrap;
+  user-select: text;
+}
+
 @media (max-width: 1120px) {
   .main-grid {
     grid-template-columns: 1fr;

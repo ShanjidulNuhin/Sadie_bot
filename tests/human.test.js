@@ -1,5 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { HumanStateEngine } from '../server/engine/humanState.js';
 import { MemoryStore } from '../server/engine/memoryStore.js';
 import { generateHumanMousePath, generateHumanTypingPlan } from '../server/engine/motorEngine.js';
@@ -80,6 +83,22 @@ test('VirtualBrowser supports search, article view, notes, and tasks', () => {
   }
   vb.clickElement('addTaskBtn');
   assert.ok(vb.tasks.some((t) => t.text === 'Buy coffee'));
+});
+
+test('VirtualBrowser persists notes to disk and supports addNote/deleteNote', () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'vh-notes-'));
+  const notesFile = path.join(tmpDir, 'notes.json');
+
+  const vb1 = new VirtualBrowser({ notesFilePath: notesFile });
+  const created = vb1.addNote({ title: 'Solar Summary', body: 'Tandem cells reach >33%.', author: 'Saide' });
+  assert.ok(created && created.id);
+
+  const vb2 = new VirtualBrowser({ notesFilePath: notesFile });
+  assert.ok(vb2.notes.some((n) => n.title === 'Solar Summary' && n.body.includes('33%')));
+
+  assert.equal(vb2.deleteNote(created.id), true);
+  assert.equal(vb2.notes.some((n) => n.id === created.id), false);
+  fs.rmSync(tmpDir, { recursive: true, force: true });
 });
 
 test('HumanAgent processes chat messages and executes autonomous task', async () => {

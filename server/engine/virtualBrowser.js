@@ -1,3 +1,6 @@
+import fs from 'node:fs';
+import path from 'node:path';
+
 /**
  * Interactive Virtual Browser Environment (960 x 560 viewport)
  *
@@ -54,7 +57,8 @@ const KNOWLEDGE_ARTICLES = [
 ];
 
 export class VirtualBrowser {
-  constructor() {
+  constructor({ notesFilePath = null } = {}) {
+    this.notesFilePath = notesFilePath;
     this.viewport = { width: 960, height: 560 };
     this.cursor = { x: 480, y: 280, clicking: false, hoveringId: null };
     this.cursorTrail = [];
@@ -77,9 +81,11 @@ export class VirtualBrowser {
         id: 'note-1',
         title: 'Welcome Workspace',
         body: 'This is my shared Notes tab. Ask me to research something and summarize it here!',
+        author: 'Saide',
         updatedAt: new Date().toISOString(),
       },
     ];
+    this.loadNotes();
     this.noteDraft = { title: '', body: '' };
 
     this.tasks = [
@@ -304,13 +310,62 @@ export class VirtualBrowser {
     return false;
   }
 
+  loadNotes() {
+    if (!this.notesFilePath) return;
+    try {
+      if (fs.existsSync(this.notesFilePath)) {
+        const parsed = JSON.parse(fs.readFileSync(this.notesFilePath, 'utf8'));
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          this.notes = parsed;
+        }
+      }
+    } catch {
+      // Keep default notes if file unreadable
+    }
+  }
+
+  saveNotes() {
+    if (!this.notesFilePath) return;
+    try {
+      fs.mkdirSync(path.dirname(this.notesFilePath), { recursive: true });
+      fs.writeFileSync(this.notesFilePath, JSON.stringify(this.notes, null, 2), 'utf8');
+    } catch {
+      // Non-fatal persistence failure
+    }
+  }
+
+  addNote({ title, body, author = 'Saide' }) {
+    const cleanTitle = String(title || '').trim() || 'Untitled Note';
+    const cleanBody = String(body || '').trim();
+    if (!cleanBody && cleanTitle === 'Untitled Note') return null;
+    const note = {
+      id: `note-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`,
+      title: cleanTitle,
+      body: cleanBody,
+      author,
+      updatedAt: new Date().toISOString(),
+    };
+    this.notes.unshift(note);
+    this.saveNotes();
+    return note;
+  }
+
+  deleteNote(id) {
+    const before = this.notes.length;
+    this.notes = this.notes.filter((n) => n.id !== id);
+    if (this.notes.length !== before) {
+      this.saveNotes();
+      return true;
+    }
+    return false;
+  }
+
   saveDraftNote() {
     if (!this.noteDraft.title.trim() && !this.noteDraft.body.trim()) return;
-    this.notes.unshift({
-      id: `note-${Date.now().toString(36)}`,
-      title: this.noteDraft.title.trim() || 'Untitled Note',
-      body: this.noteDraft.body.trim(),
-      updatedAt: new Date().toISOString(),
+    this.addNote({
+      title: this.noteDraft.title,
+      body: this.noteDraft.body,
+      author: 'Saide',
     });
     this.noteDraft = { title: '', body: '' };
   }
@@ -422,7 +477,7 @@ export class VirtualBrowser {
         searchQuery: this.searchQuery,
         searchResults: this.searchResults.slice(0, 4),
         activeArticle: this.activeArticle,
-        notes: this.notes.slice(0, 8),
+        notes: this.notes.slice(0, 50),
         noteDraft: this.noteDraft,
         tasks: this.tasks.slice(0, 8),
         taskDraft: this.taskDraft,

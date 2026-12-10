@@ -26,7 +26,9 @@ export class HumanAgent extends EventEmitter {
     super();
     this.state = new HumanStateEngine();
     this.memory = new MemoryStore(dataDir ? path.join(dataDir, 'memory.json') : null);
-    this.browser = new VirtualBrowser();
+    this.browser = new VirtualBrowser({
+      notesFilePath: dataDir ? path.join(dataDir, 'notes.json') : null,
+    });
     this.brain = new BrainAdapter();
 
     this.thoughts = [];

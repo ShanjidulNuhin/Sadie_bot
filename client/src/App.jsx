@@ -2,15 +2,21 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   Activity,
   Brain,
+  Check,
   Clock,
+  Copy,
   Cpu,
+  Download,
+  FileText,
   Mic,
   MicOff,
   Moon,
+  Plus,
   Send,
   Settings,
   Sparkles,
   Square,
+  Trash2,
   Volume2,
   VolumeX,
   Zap,
@@ -58,13 +64,18 @@ function Meter({ label, value, color }) {
 
 export default function App() {
   const [snapshot, setSnapshot] = useState(null);
-  const [rightTab, setRightTab] = useState('chat'); // chat | memory | settings
+  const [rightTab, setRightTab] = useState('chat'); // chat | notes | memory | settings
   const [inputText, setInputText] = useState('');
   const [sending, setSending] = useState(false);
   const [voiceEnabled, setVoiceEnabled] = useState(false);
   const [voices, setVoices] = useState([]);
   const [listening, setListening] = useState(false);
   const [speaking, setSpeaking] = useState(false);
+
+  const [noteSearch, setNoteSearch] = useState('');
+  const [copiedNoteId, setCopiedNoteId] = useState(null);
+  const [showNewNote, setShowNewNote] = useState(false);
+  const [newNoteForm, setNewNoteForm] = useState({ title: '', body: '' });
 
   const [brainForm, setBrainForm] = useState({
     provider: 'heuristic',
@@ -243,6 +254,55 @@ export default function App() {
       body: JSON.stringify({ elementId }),
     });
   };
+
+  const copyToClipboard = async (text, id) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedNoteId(id);
+      setTimeout(() => setCopiedNoteId((prev) => (prev === id ? null : prev)), 1800);
+    } catch {
+      // Clipboard fallback ignored if blocked
+    }
+  };
+
+  const downloadNotesMarkdown = (notesList) => {
+    const md = notesList
+      .map(
+        (n) =>
+          `# ${n.title}\n_${n.author || 'Saide'} · ${new Date(n.updatedAt).toLocaleString()}_\n\n${n.body}\n`
+      )
+      .join('\n---\n\n');
+    const blob = new Blob([md], { type: 'text/markdown;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'saide-notes.md';
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const createNote = async (e) => {
+    e.preventDefault();
+    if (!newNoteForm.title.trim() && !newNoteForm.body.trim()) return;
+    await fetch('/api/notes', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(newNoteForm),
+    });
+    setNewNoteForm({ title: '', body: '' });
+    setShowNewNote(false);
+  };
+
+  const deleteNote = async (id) => {
+    await fetch(`/api/notes/${encodeURIComponent(id)}`, { method: 'DELETE' });
+  };
+
+  const notes = snapshot?.browser?.pageData?.notes || [];
+  const filteredNotes = notes.filter((n) => {
+    if (!noteSearch.trim()) return true;
+    const q = noteSearch.toLowerCase();
+    return (n.title || '').toLowerCase().includes(q) || (n.body || '').toLowerCase().includes(q);
+  });
 
   const human = snapshot?.human;
   const personality = human?.personality || {};
@@ -473,7 +533,14 @@ export default function App() {
                 className={`tab-chip ${rightTab === 'chat' ? 'active' : ''}`}
                 onClick={() => setRightTab('chat')}
               >
-                Chat & Tasks
+                Chat
+              </button>
+              <button
+                className={`tab-chip ${rightTab === 'notes' ? 'active' : ''}`}
+                onClick={() => setRightTab('notes')}
+              >
+                <FileText size={12} style={{ verticalAlign: 'middle', marginRight: 4 }} />
+                Notes ({notes.length})
               </button>
               <button
                 className={`tab-chip ${rightTab === 'memory' ? 'active' : ''}`}
@@ -534,6 +601,122 @@ export default function App() {
                   </button>
                 </form>
               </>
+            )}
+
+            {rightTab === 'notes' && (
+              <div style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0, gap: 8 }}>
+                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                  <input
+                    value={noteSearch}
+                    onChange={(e) => setNoteSearch(e.target.value)}
+                    placeholder="Search notes..."
+                    className="note-search-input"
+                  />
+                  <button
+                    className="pill-btn"
+                    onClick={() => setShowNewNote((v) => !v)}
+                    title="Add your own note"
+                  >
+                    <Plus size={13} /> New
+                  </button>
+                  <button
+                    className="pill-btn"
+                    onClick={() =>
+                      copyToClipboard(
+                        filteredNotes.map((n) => `${n.title}\n${n.body}`).join('\n\n---\n\n'),
+                        'ALL'
+                      )
+                    }
+                    title="Copy all visible notes"
+                  >
+                    {copiedNoteId === 'ALL' ? <Check size={13} /> : <Copy size={13} />}
+                    {copiedNoteId === 'ALL' ? 'Copied' : 'Copy All'}
+                  </button>
+                  <button
+                    className="pill-btn"
+                    onClick={() => downloadNotesMarkdown(filteredNotes)}
+                    title="Download all notes as Markdown"
+                  >
+                    <Download size={13} /> .md
+                  </button>
+                </div>
+
+                {showNewNote && (
+                  <form className="new-note-form" onSubmit={createNote}>
+                    <input
+                      value={newNoteForm.title}
+                      onChange={(e) => setNewNoteForm({ ...newNoteForm, title: e.target.value })}
+                      placeholder="Note title..."
+                    />
+                    <textarea
+                      rows={3}
+                      value={newNoteForm.body}
+                      onChange={(e) => setNewNoteForm({ ...newNoteForm, body: e.target.value })}
+                      placeholder="Write your note..."
+                    />
+                    <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 6 }}>
+                      <button type="button" className="pill-btn" onClick={() => setShowNewNote(false)}>
+                        Cancel
+                      </button>
+                      <button type="submit" className="pill-btn active">
+                        Save Note
+                      </button>
+                    </div>
+                  </form>
+                )}
+
+                <div className="scroll-y" style={{ flex: 1 }}>
+                  {filteredNotes.length === 0 && (
+                    <div style={{ fontSize: 12, color: 'var(--muted)', textAlign: 'center', padding: 20 }}>
+                      No notes yet. Ask Saide to research something or click "+ New"!
+                    </div>
+                  )}
+                  {filteredNotes.map((n) => (
+                    <div className="note-card" key={n.id}>
+                      <div className="note-card-head">
+                        <div>
+                          <div className="note-card-title">{n.title}</div>
+                          <div className="note-card-meta">
+                            <span>{n.author || 'Saide'}</span>
+                            <span> · {new Date(n.updatedAt).toLocaleString()}</span>
+                          </div>
+                        </div>
+                        <div style={{ display: 'flex', gap: 4 }}>
+                          <button
+                            className={`pill-btn ${copiedNoteId === n.id ? 'active' : ''}`}
+                            style={{ padding: '4px 8px', fontSize: 11 }}
+                            onClick={() => copyToClipboard(`${n.title}\n\n${n.body}`, n.id)}
+                            title="Copy note to clipboard"
+                          >
+                            {copiedNoteId === n.id ? <Check size={12} /> : <Copy size={12} />}
+                            {copiedNoteId === n.id ? 'Copied!' : 'Copy'}
+                          </button>
+                          <button
+                            className="pill-btn"
+                            style={{ padding: '4px 8px', fontSize: 11 }}
+                            onClick={() => {
+                              setInputText(`Use this note ("${n.title}"): ${n.body}`);
+                              setRightTab('chat');
+                            }}
+                            title="Use this note in chat"
+                          >
+                            Use
+                          </button>
+                          <button
+                            className="pill-btn danger"
+                            style={{ padding: '4px 7px' }}
+                            onClick={() => deleteNote(n.id)}
+                            title="Delete note"
+                          >
+                            <Trash2 size={12} />
+                          </button>
+                        </div>
+                      </div>
+                      <div className="note-card-body">{n.body}</div>
+                    </div>
+                  ))}
+                </div>
+              </div>
             )}
 
             {rightTab === 'memory' && (

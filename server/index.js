@@ -103,6 +103,27 @@ export function createServerApp() {
     res.json(agent.browser.getSnapshot());
   });
 
+  // Notes endpoints so users can view, create, copy, or delete notes
+  app.get('/api/notes', (_req, res) => {
+    res.json({ notes: agent.browser.notes });
+  });
+
+  app.post('/api/notes', (req, res) => {
+    const { title, body } = req.body || {};
+    const note = agent.browser.addNote({ title, body, author: 'User' });
+    if (!note) {
+      return res.status(400).json({ error: 'title or body is required' });
+    }
+    agent.broadcastState();
+    res.json({ note, notes: agent.browser.notes });
+  });
+
+  app.delete('/api/notes/:id', (req, res) => {
+    const deleted = agent.browser.deleteNote(req.params.id);
+    if (deleted) agent.broadcastState();
+    res.json({ deleted, notes: agent.browser.notes });
+  });
+
   // Serve built frontend in production
   const distDir = path.join(rootDir, 'dist');
   app.use(express.static(distDir));
