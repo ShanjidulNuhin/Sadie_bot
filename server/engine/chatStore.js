@@ -38,6 +38,8 @@ export class ChatStore {
       memories: { episodic: [], semantic: [] },
       notes: [],
       reviewedPapers: [],
+      frontImages: [],
+      dockedImages: [],
       topicContext: { topic: null, kind: null, shownImageUrls: [], imagePage: 0 },
       pendingResearch: null,
       researchDialog: null,
@@ -105,6 +107,12 @@ export class ChatStore {
     }
     if (Array.isArray(payload.reviewedPapers)) {
       active.reviewedPapers = payload.reviewedPapers;
+    }
+    if (Array.isArray(payload.frontImages)) {
+      active.frontImages = payload.frontImages;
+    }
+    if (Array.isArray(payload.dockedImages)) {
+      active.dockedImages = payload.dockedImages;
     }
     if (payload.topicContext) {
       active.topicContext = { ...payload.topicContext };

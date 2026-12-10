@@ -218,15 +218,21 @@ test('HumanAgent handles conversational research-paper confirm flow and manual G
   assert.ok(confirmRes.reply.text.toLowerCase().includes('topic'));
   await agent.receiveUserMessage('cancel');
 
-  // 6. Direct image request -> no confirmation, attaches direct image(s) to chat
+  // 6. Direct image request -> pops at frontImages (NOT in chatbox), and asking different info docks it under left
   const imgReq = await agent.receiveUserMessage('a beautiful tree image');
   assert.ok(imgReq.plan.actions.some((a) => a.type === 'fetch_image'));
   await agent.actionQueue;
-  const lastImgMsg = [...agent.chatHistory].reverse().find((m) => Array.isArray(m.images) && m.images.length > 0);
-  assert.ok(lastImgMsg, 'Expected chat message with inline images');
-  assert.ok(lastImgMsg.images[0].url || lastImgMsg.images[0].thumbUrl);
-  assert.equal(lastImgMsg.images[0].hd, true);
-  assert.ok((lastImgMsg.images[0].width || 0) >= 1200);
+  assert.ok(agent.frontImages.length >= 1, 'Expected images in frontImages');
+  assert.ok(agent.frontImages[0].url || agent.frontImages[0].thumbUrl);
+  assert.equal(agent.frontImages[0].hd, true);
+  assert.ok((agent.frontImages[0].width || 0) >= 1200);
+  assert.equal(agent.chatHistory.some((m) => Array.isArray(m.images) && m.images.length > 0), false);
+
+  // Asking for different info moves frontImages into dockedImages (under screen on left)
+  await agent.receiveUserMessage('search pizza');
+  await agent.actionQueue;
+  assert.equal(agent.frontImages.length, 0);
+  assert.ok(agent.dockedImages.length >= 1);
 
   agent.stopLoop();
 });
@@ -294,9 +300,8 @@ test('HumanAgent keeps topic continuity for "give me more image" and follow-up c
   assert.equal(first.plan.actions[0]?.query.toLowerCase(), 'sadie sink');
   await agent.actionQueue;
 
-  const firstImgMsg = [...agent.chatHistory].reverse().find((m) => Array.isArray(m.images) && m.images.length > 0);
-  assert.ok(firstImgMsg);
-  const firstUrl = firstImgMsg.images[0].url;
+  assert.ok(agent.frontImages.length >= 1);
+  const firstUrl = agent.frontImages[0].url;
 
   // 2. User asks "give me more image" -> keeps "sadie sink" (not "more") and returns a non-duplicate HD image
   const more = await agent.receiveUserMessage('give me more image');
@@ -305,9 +310,9 @@ test('HumanAgent keeps topic continuity for "give me more image" and follow-up c
   assert.equal(more.plan.actions[0]?.isMore, true);
   await agent.actionQueue;
 
-  const secondImgMsg = [...agent.chatHistory].reverse().find((m) => Array.isArray(m.images) && m.images.length > 0);
-  assert.ok(secondImgMsg);
-  assert.notEqual(secondImgMsg.images[0].url, firstUrl, 'More images should not repeat previously shown URL');
+  assert.ok(agent.frontImages.length >= 1);
+  assert.notEqual(agent.frontImages[0].url, firstUrl, 'More images should not repeat previously shown URL');
+  assert.ok(agent.dockedImages.some((i) => i.url === firstUrl), 'Previous image should dock under screen on the left');
 
   // 3. Pronoun follow-up "what about her movies?" resolves to "sadie sink"
   const brain = new BrainAdapter();

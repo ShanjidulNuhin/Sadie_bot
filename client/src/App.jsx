@@ -145,20 +145,13 @@ export default function App() {
     return () => ws.close();
   }, []);
 
-  const openLightboxFromMessage = (msgImages, clickedIdx) => {
-    if (!Array.isArray(msgImages) || msgImages.length === 0) return;
-    if (msgImages.length > 1) {
-      setLightbox({ images: msgImages, index: clickedIdx });
-      return;
-    }
-    const allChatImages = (snapshot?.chat || []).flatMap((m) => (Array.isArray(m.images) ? m.images : []));
-    if (allChatImages.length > 1) {
-      const target = msgImages[clickedIdx];
-      const foundIdx = allChatImages.findIndex((i) => i.url === target.url && i.title === target.title);
-      setLightbox({ images: allChatImages, index: foundIdx >= 0 ? foundIdx : 0 });
-    } else {
-      setLightbox({ images: msgImages, index: clickedIdx });
-    }
+  const openLightboxFromGallery = (images, index) => {
+    if (!Array.isArray(images) || images.length === 0) return;
+    setLightbox({ images, index });
+  };
+
+  const dockFrontImages = async () => {
+    await fetch('/api/images/dock', { method: 'POST' });
   };
 
   const openLightboxFromBrowser = (img) => {
@@ -616,7 +609,7 @@ export default function App() {
           </div>
         </div>
 
-        {/* CENTER COLUMN: Live Browser Viewport & Inner Monologue */}
+        {/* CENTER COLUMN: Live Browser Viewport (with Front Image Pop) & Under-Screen Row */}
         <div className="col">
           <div className="card" style={{ padding: 10 }}>
             <div className="card-header" style={{ marginBottom: 6 }}>
@@ -638,31 +631,106 @@ export default function App() {
                 <Search size={13} /> Research Papers
               </button>
             </form>
-            <BrowserViewport
-              browser={snapshot?.browser}
-              activity={human?.activity}
-              onDirectClick={handleBrowserDirectClick}
-              onImageClick={openLightboxFromBrowser}
-            />
+
+            <div className="viewport-stage">
+              <BrowserViewport
+                browser={snapshot?.browser}
+                activity={human?.activity}
+                onDirectClick={handleBrowserDirectClick}
+                onImageClick={openLightboxFromBrowser}
+              />
+
+              {/* Front Image Pop Showcase (appears right in front after searching/typing/moving mouse) */}
+              {Array.isArray(snapshot?.frontImages) &&
+                snapshot.frontImages.length > 0 &&
+                human?.activity !== 'typing' &&
+                human?.activity !== 'moving_mouse' && (
+                  <div className="front-image-pop">
+                    <div className="front-image-pop-head">
+                      <span>
+                        HD Images ({snapshot.frontImages.length}) — Click any image for Big Screen
+                      </span>
+                      <button
+                        type="button"
+                        className="pill-btn"
+                        style={{ padding: '4px 9px', fontSize: 11 }}
+                        onClick={dockFrontImages}
+                      >
+                        Move Under Left
+                      </button>
+                    </div>
+                    <div
+                      className={`front-image-grid ${
+                        snapshot.frontImages.length === 1 ? 'single' : ''
+                      }`}
+                    >
+                      {snapshot.frontImages.map((img, idx) => (
+                        <button
+                          key={`front-img-${idx}`}
+                          type="button"
+                          className="front-image-card"
+                          onClick={() => openLightboxFromGallery(snapshot.frontImages, idx)}
+                          title="Click to view in big screen"
+                        >
+                          <img
+                            src={img.thumbUrl || img.url}
+                            alt={img.title || 'Image'}
+                            className="front-image-el"
+                          />
+                          <span className="front-image-caption">{img.title}</span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+            </div>
           </div>
 
-          <div className="card" style={{ flex: 1 }}>
-            <div className="card-header">
-              <span>Inner Monologue & Thought Stream</span>
-              <Brain size={14} />
-            </div>
-            <div className="scroll-y">
-              {(snapshot?.thoughts || []).map((th) => (
-                <div className="thought-item" key={th.id}>
-                  <div className="thought-meta">
-                    <span style={{ textTransform: 'uppercase', color: '#818cf8' }}>{th.category}</span>
-                    <span>
-                      {th.mood} · {new Date(th.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
-                    </span>
-                  </div>
-                  <div>{th.text}</div>
+          {/* Exact under the screen: Left = Previous Images shelf, Right = Inner Monologue */}
+          <div className="under-screen-row">
+            {Array.isArray(snapshot?.dockedImages) && snapshot.dockedImages.length > 0 && (
+              <div className="card docked-images-card">
+                <div className="card-header" style={{ marginBottom: 6 }}>
+                  <span>Previous Images ({snapshot.dockedImages.length})</span>
                 </div>
-              ))}
+                <div className="docked-images-grid scroll-y">
+                  {snapshot.dockedImages.map((img, idx) => (
+                    <button
+                      key={`dock-img-${idx}`}
+                      type="button"
+                      className="docked-image-btn"
+                      onClick={() => openLightboxFromGallery(snapshot.dockedImages, idx)}
+                      title={img.title || 'Click to view in big screen'}
+                    >
+                      <img
+                        src={img.thumbUrl || img.url}
+                        alt={img.title || 'Previous image'}
+                        className="docked-image-thumb"
+                      />
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            <div className="card" style={{ flex: 1, minWidth: 0 }}>
+              <div className="card-header">
+                <span>Inner Monologue & Thought Stream</span>
+                <Brain size={14} />
+              </div>
+              <div className="scroll-y">
+                {(snapshot?.thoughts || []).map((th) => (
+                  <div className="thought-item" key={th.id}>
+                    <div className="thought-meta">
+                      <span style={{ textTransform: 'uppercase', color: '#818cf8' }}>{th.category}</span>
+                      <span>
+                        {th.mood} · {new Date(th.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
+                      </span>
+                    </div>
+                    <div>{th.text}</div>
+                  </div>
+                ))}
+              </div>
             </div>
           </div>
         </div>
@@ -736,26 +804,6 @@ export default function App() {
                   {(snapshot?.chat || []).map((m) => (
                     <div key={m.id} className={`chat-bubble ${m.sender}`}>
                       <div>{m.text}</div>
-                      {Array.isArray(m.images) && m.images.length > 0 && (
-                        <div className="chat-image-grid">
-                          {m.images.map((img, idx) => (
-                            <button
-                              key={`${m.id}-img-${idx}`}
-                              type="button"
-                              className="chat-image-btn"
-                              onClick={() => openLightboxFromMessage(m.images, idx)}
-                              title="Click to view in big screen"
-                            >
-                              <img
-                                src={img.thumbUrl || img.url}
-                                alt={img.title || 'Image result'}
-                                className="chat-image-thumb"
-                              />
-                              <span className="chat-image-caption">{img.title}</span>
-                            </button>
-                          ))}
-                        </div>
-                      )}
                     </div>
                   ))}
                   <div ref={chatEndRef} />

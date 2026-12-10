@@ -163,6 +163,11 @@ export function createServerApp() {
     });
   });
 
+  app.post('/api/images/dock', (_req, res) => {
+    agent.dockFrontImagesToLeft();
+    res.json({ frontImages: agent.frontImages, dockedImages: agent.dockedImages });
+  });
+
   app.post('/api/research', async (req, res) => {
     const { topic } = req.body || {};
     if (!topic || !String(topic).trim()) {

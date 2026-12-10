@@ -41,6 +41,8 @@ export class HumanAgent extends EventEmitter {
     this.pendingResearch = null; // { topic } when awaiting paper count (1-10)
     this.researchDialog = null;  // null | { step: 'confirm_help' | 'awaiting_topic' | 'awaiting_count', topic? }
     this.topicContext = { topic: null, kind: null, shownImageUrls: [], imagePage: 0 };
+    this.frontImages = [];
+    this.dockedImages = [];
 
     this.hydrateFromSession(this.chatStore.getActiveSession());
 
@@ -111,8 +113,20 @@ export class HumanAgent extends EventEmitter {
     this.topicContext = session.topicContext
       ? { ...session.topicContext }
       : { topic: null, kind: null, shownImageUrls: [], imagePage: 0 };
+    this.frontImages = Array.isArray(session.frontImages) ? [...session.frontImages] : [];
+    this.dockedImages = Array.isArray(session.dockedImages) ? [...session.dockedImages] : [];
     this.pendingResearch = session.pendingResearch || null;
     this.researchDialog = session.researchDialog || null;
+  }
+
+  dockFrontImagesToLeft() {
+    if (!Array.isArray(this.frontImages) || this.frontImages.length === 0) return false;
+    const seen = new Set(this.dockedImages.map((i) => i.url));
+    const additions = this.frontImages.filter((i) => i.url && !seen.has(i.url));
+    this.dockedImages = [...additions, ...this.dockedImages].slice(0, 30);
+    this.frontImages = [];
+    this.broadcastState();
+    return true;
   }
 
   syncActiveSession() {
@@ -125,6 +139,8 @@ export class HumanAgent extends EventEmitter {
       },
       notes: this.browser.notes,
       reviewedPapers: this.browser.reviewedPapers,
+      frontImages: this.frontImages,
+      dockedImages: this.dockedImages,
       topicContext: this.topicContext,
       pendingResearch: this.pendingResearch,
       researchDialog: this.researchDialog,
@@ -188,6 +204,8 @@ export class HumanAgent extends EventEmitter {
       chat: this.chatHistory.slice(-40),
       chats: this.chatStore.getSummaryList(),
       activeChatId: this.chatStore.activeChatId,
+      frontImages: this.frontImages,
+      dockedImages: this.dockedImages,
       pendingResearch: this.pendingResearch,
       researchDialog: this.researchDialog,
     };
@@ -524,7 +542,10 @@ export class HumanAgent extends EventEmitter {
       this.topicContext.kind = 'image';
     }
 
-    this.addThought(`Searching for ${requestedCount} latest HD "${cleanQuery}" image(s) to show directly in chat.`, 'action');
+    // Move any previous front images down under the screen on the left so user watches typing/mouse/search
+    this.dockFrontImagesToLeft();
+
+    this.addThought(`Searching for ${requestedCount} latest HD "${cleanQuery}" image(s) to display at the front screen.`, 'action');
     await this.humanMoveAndClick('tab:tab-1');
     if (this.browser.getActiveTab().url.startsWith('browser://article/')) {
       await this.humanMoveAndClick('backToSearch');
@@ -547,6 +568,7 @@ export class HumanAgent extends EventEmitter {
     }
 
     this.browser.setImageSearchResults(cleanQuery, imgData);
+    this.frontImages = imgData.images;
     this.emit('browser', this.browser.getSnapshot());
     this.state.activity = 'reading';
     this.broadcastState();
@@ -556,14 +578,14 @@ export class HumanAgent extends EventEmitter {
       'human',
       `Here ${imgData.images.length > 1 ? `are ${imgData.images.length}` : 'is'} ${isMore ? 'more ' : ''}HD ${
         imgData.images.length > 1 ? 'images' : 'image'
-      } of "${cleanQuery}" — click any image to view it in big screen!`,
-      { images: imgData.images }
+      } of "${cleanQuery}" — shown on the front screen!`
     );
     this.state.applyEvent('discovery', 0.6);
     this.broadcastState();
   }
 
   async actLookupKnowledge(query, { count = 1 } = {}) {
+    this.dockFrontImagesToLeft();
     const parsed = parseKnowledgeQuery(query);
     const requestedCount = Math.max(1, Math.min(25, Number(count) || parsed.count || 1));
     this.addThought(`Looking up "${parsed.subject}" (${requestedCount} item(s)) for the user.`, 'action');
@@ -621,6 +643,7 @@ export class HumanAgent extends EventEmitter {
   }
 
   async actGoogleSearch(query) {
+    this.dockFrontImagesToLeft();
     this.addThought(`Opening browser to search Google for "${query}".`, 'action');
     await this.humanMoveAndClick('tab:tab-1');
     if (this.browser.getActiveTab().url.startsWith('browser://article/')) {
@@ -649,6 +672,7 @@ export class HumanAgent extends EventEmitter {
   }
 
   async actSearchAndRead(query, { paperCount = 1, saveStructuredNotes = true } = {}) {
+    this.dockFrontImagesToLeft();
     const count = Math.max(1, Math.min(10, Number(paperCount) || 1));
     this.addThought(`Searching academic databases & Google Scholar links for "${query}" (${count} paper(s)).`, 'action');
     await this.humanMoveAndClick('tab:tab-1');
