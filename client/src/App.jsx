@@ -985,6 +985,11 @@ export default function App() {
             <div className="lightbox-header">
               <div>
                 <strong>{lightboxImage.title || 'Image Preview'}</strong>
+                {lightboxImage.width > 0 && lightboxImage.height > 0 && (
+                  <span style={{ marginLeft: 8, fontSize: 11, color: '#22d3ee', fontWeight: 700 }}>
+                    {lightboxImage.width}×{lightboxImage.height} {lightboxImage.hd ? 'HD' : ''}
+                  </span>
+                )}
                 {lightboxImage.source && (
                   <span style={{ marginLeft: 8, fontSize: 12, color: '#94a3b8' }}>
                     · {lightboxImage.source}

@@ -1,12 +1,15 @@
 /**
- * Direct Image Search Service
+ * HD Direct Image Search Service
  *
- * Fetches real, directly-embeddable image URLs (Wikimedia Commons, Wikipedia, Openverse)
- * for natural user requests like "a beautiful tree image", with an offline SVG
- * fallback so inline images always render cleanly without raw link-only responses.
+ * Fetches high-definition (HD: >= 1280px / Full Original) embeddable image URLs
+ * from Wikimedia Commons, Wikipedia, and Openverse, sorts by resolution so the
+ * sharpest HD images appear first, and falls back to a 1920x1080 vector render offline.
  */
 
-async function fetchJsonWithTimeout(url, timeoutMs = 4500) {
+const MIN_PREFERRED_HD_WIDTH = 1200;
+const MIN_ACCEPTABLE_WIDTH = 720;
+
+async function fetchJsonWithTimeout(url, timeoutMs = 5000) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
@@ -21,11 +24,15 @@ async function fetchJsonWithTimeout(url, timeoutMs = 4500) {
   }
 }
 
-async function searchWikimediaImages(query, limit = 4) {
+function isBadImageTitle(title) {
+  return /\b(icon|logo|flag|diagram|chart|map|signature|coat of arms|emblem)\b/i.test(String(title || ''));
+}
+
+async function searchWikimediaImages(query, limit = 6) {
   const url =
     `https://commons.wikimedia.org/w/api.php?action=query&generator=search` +
-    `&gsrnamespace=6&gsrsearch=${encodeURIComponent(query)}&gsrlimit=${limit * 2}` +
-    `&prop=imageinfo&iiprop=url|mime&iiurlwidth=1000&format=json&origin=*`;
+    `&gsrnamespace=6&gsrsearch=${encodeURIComponent(query)}&gsrlimit=${Math.max(12, limit * 4)}` +
+    `&prop=imageinfo&iiprop=url|mime|size&iiurlwidth=1920&format=json&origin=*`;
   const data = await fetchJsonWithTimeout(url);
   const pages = Object.values(data?.query?.pages || {});
   const images = [];
@@ -34,62 +41,93 @@ async function searchWikimediaImages(query, limit = 4) {
     if (!info) continue;
     const mime = String(info.mime || '');
     if (!/^image\/(jpeg|jpg|png|webp)/i.test(mime)) continue;
-    const imgUrl = info.thumburl || info.url;
-    if (!imgUrl) continue;
+
+    const title = String(page.title || query).replace(/^File:/i, '').replace(/\.[^.]+$/, '');
+    if (isBadImageTitle(title)) continue;
+
+    const width = Number(info.width || info.thumbwidth || 0);
+    const height = Number(info.height || info.thumbheight || 0);
+    if (width && width < MIN_ACCEPTABLE_WIDTH && height < 540) continue;
+
+    const fullUrl = info.url || info.thumburl;
+    const hdThumb = info.thumburl || info.url;
+    if (!fullUrl) continue;
+
     images.push({
-      title: String(page.title || query).replace(/^File:/i, '').replace(/\.[^.]+$/, ''),
-      url: info.url || imgUrl,
-      thumbUrl: imgUrl,
-      source: 'Wikimedia Commons',
+      title,
+      url: fullUrl,
+      thumbUrl: hdThumb,
+      width,
+      height,
+      hd: width >= MIN_PREFERRED_HD_WIDTH || height >= 720,
+      source: 'Wikimedia Commons HD',
     });
-    if (images.length >= limit) break;
   }
   return images;
 }
 
-async function searchWikipediaImages(query, limit = 4) {
+async function searchWikipediaImages(query, limit = 6) {
   const url =
     `https://en.wikipedia.org/w/api.php?action=query&generator=search` +
-    `&gsrsearch=${encodeURIComponent(query)}&gsrlimit=${limit * 2}` +
-    `&prop=pageimages&piprop=thumbnail|original&pithumbsize=900&format=json&origin=*`;
+    `&gsrsearch=${encodeURIComponent(query)}&gsrlimit=${Math.max(10, limit * 3)}` +
+    `&prop=pageimages&piprop=thumbnail|original&pithumbsize=1920&format=json&origin=*`;
   const data = await fetchJsonWithTimeout(url);
   const pages = Object.values(data?.query?.pages || {});
   const images = [];
   for (const page of pages) {
+    const orig = page?.original?.source;
     const thumb = page?.thumbnail?.source;
-    const orig = page?.original?.source || thumb;
-    if (!thumb && !orig) continue;
+    const fullUrl = orig || thumb;
+    if (!fullUrl) continue;
+
+    const width = Number(page?.original?.width || page?.thumbnail?.width || 0);
+    const height = Number(page?.original?.height || page?.thumbnail?.height || 0);
+    if (width && width < MIN_ACCEPTABLE_WIDTH && height < 540) continue;
+
     images.push({
       title: page.title || query,
-      url: orig,
-      thumbUrl: thumb || orig,
-      source: 'Wikipedia / Google Image Index',
+      url: fullUrl,
+      thumbUrl: thumb || fullUrl,
+      width,
+      height,
+      hd: width >= MIN_PREFERRED_HD_WIDTH || height >= 720,
+      source: 'Wikipedia HD',
     });
-    if (images.length >= limit) break;
   }
   return images;
 }
 
-async function searchOpenverseImages(query, limit = 4) {
-  const url = `https://api.openverse.org/v1/images/?q=${encodeURIComponent(query)}&page_size=${limit}`;
+async function searchOpenverseImages(query, limit = 6) {
+  const url = `https://api.openverse.org/v1/images/?q=${encodeURIComponent(query)}&page_size=${Math.max(12, limit * 4)}`;
   const data = await fetchJsonWithTimeout(url);
   const results = Array.isArray(data?.results) ? data.results : [];
   return results
-    .filter((r) => r.url)
-    .slice(0, limit)
-    .map((r) => ({
-      title: r.title || query,
-      url: r.url,
-      thumbUrl: r.thumbnail || r.url,
-      source: r.source || 'Openverse',
-    }));
+    .filter((r) => {
+      if (!r.url) return false;
+      const w = Number(r.width || 0);
+      const h = Number(r.height || 0);
+      return (w === 0 && h === 0) || w >= MIN_ACCEPTABLE_WIDTH || h >= 540;
+    })
+    .map((r) => {
+      const width = Number(r.width || 0);
+      const height = Number(r.height || 0);
+      return {
+        title: r.title || query,
+        url: r.url,
+        thumbUrl: r.url, // use full-res image URL directly for sharp HD preview
+        width,
+        height,
+        hd: width >= MIN_PREFERRED_HD_WIDTH || height >= 720,
+        source: `${r.source || 'Openverse'} HD`,
+      };
+    });
 }
 
 function buildFallbackSvgImage(query) {
   const clean = String(query || 'Scene').trim();
   const isTree = /\b(tree|forest|nature|leaf|oak|pine|park|garden)\b/i.test(clean);
   const sceneSvg = isTree
-    ? `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 500">
+    ? `<svg xmlns="http://www.w3.org/2000/svg" width="1920" height="1080" viewBox="0 0 800 500">
         <defs>
           <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
             <stop offset="0%" stop-color="#38bdf8"/>
@@ -116,7 +154,7 @@ function buildFallbackSvgImage(query) {
         <circle cx="365" cy="195" r="46" fill="#4ade80" opacity="0.55"/>
         <text x="24" y="476" font-family="sans-serif" font-size="18" fill="#dcfce7" opacity="0.9">${clean.replace(/[<>&"]/g, '')}</text>
       </svg>`
-    : `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 500">
+    : `<svg xmlns="http://www.w3.org/2000/svg" width="1920" height="1080" viewBox="0 0 800 500">
         <defs>
           <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
             <stop offset="0%" stop-color="#1e1b4b"/>
@@ -136,7 +174,10 @@ function buildFallbackSvgImage(query) {
       title: clean,
       url: dataUri,
       thumbUrl: dataUri,
-      source: 'Offline Visual Render',
+      width: 1920,
+      height: 1080,
+      hd: true,
+      source: 'Offline HD Render',
     },
   ];
 }
@@ -158,10 +199,22 @@ export async function searchImages(query, { limit = 3, useNetwork = true } = {})
     }
   }
 
-  // Deduplicate by URL
+  // Sort HD / higher-resolution images to the top
+  collected.sort((a, b) => {
+    const hdDiff = Number(Boolean(b.hd)) - Number(Boolean(a.hd));
+    if (hdDiff !== 0) return hdDiff;
+    const areaA = (a.width || 0) * (a.height || 0);
+    const areaB = (b.width || 0) * (b.height || 0);
+    return areaB - areaA;
+  });
+
+  // Prefer true HD (>= 1200px) when available; otherwise fall back to >= 720px candidates
+  const hdOnly = collected.filter((img) => img.hd);
+  const pool = hdOnly.length >= limit ? hdOnly : collected;
+
   const seen = new Set();
   const unique = [];
-  for (const img of collected) {
+  for (const img of pool) {
     if (!img.url || seen.has(img.url)) continue;
     seen.add(img.url);
     unique.push(img);

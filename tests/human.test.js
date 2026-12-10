@@ -224,6 +224,8 @@ test('HumanAgent handles conversational research-paper confirm flow and manual G
   const lastImgMsg = [...agent.chatHistory].reverse().find((m) => Array.isArray(m.images) && m.images.length > 0);
   assert.ok(lastImgMsg, 'Expected chat message with inline images');
   assert.ok(lastImgMsg.images[0].url || lastImgMsg.images[0].thumbUrl);
+  assert.equal(lastImgMsg.images[0].hd, true);
+  assert.ok((lastImgMsg.images[0].width || 0) >= 1200);
 
   agent.stopLoop();
 });
