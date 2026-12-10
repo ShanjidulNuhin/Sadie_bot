@@ -209,5 +209,19 @@ test('HumanAgent handles conversational research-paper confirm flow and manual G
   await agent.actionQueue;
   assert.ok(agent.browser.searchResults[0].url.includes('google.com/search?q='));
 
+  // 5. Confirmation works with "confirm" as well as "yes"
+  await agent.receiveUserMessage('research paper');
+  const confirmRes = await agent.receiveUserMessage('confirm');
+  assert.ok(confirmRes.reply.text.toLowerCase().includes('topic'));
+  await agent.receiveUserMessage('cancel');
+
+  // 6. Direct image request -> no confirmation, attaches direct image(s) to chat
+  const imgReq = await agent.receiveUserMessage('a beautiful tree image');
+  assert.ok(imgReq.plan.actions.some((a) => a.type === 'fetch_image'));
+  await agent.actionQueue;
+  const lastImgMsg = [...agent.chatHistory].reverse().find((m) => Array.isArray(m.images) && m.images.length > 0);
+  assert.ok(lastImgMsg, 'Expected chat message with inline images');
+  assert.ok(lastImgMsg.images[0].url || lastImgMsg.images[0].thumbUrl);
+
   agent.stopLoop();
 });

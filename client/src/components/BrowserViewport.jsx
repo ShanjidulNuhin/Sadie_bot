@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 
-export default function BrowserViewport({ browser, activity, onDirectClick }) {
+export default function BrowserViewport({ browser, activity, onDirectClick, onImageClick }) {
   const frameRef = useRef(null);
   const [scale, setScale] = useState(1);
 
@@ -138,7 +138,7 @@ export default function BrowserViewport({ browser, activity, onDirectClick }) {
                         {typeof res.citations === 'number' ? ` · ${res.citations} citations` : ''}
                       </span>
                       <div style={{ display: 'flex', gap: 8 }}>
-                        {res.url && (
+                        {res.url && !res.imageUrl && (
                           <a
                             href={res.url}
                             target="_blank"
@@ -149,7 +149,7 @@ export default function BrowserViewport({ browser, activity, onDirectClick }) {
                             Open Paper ↗
                           </a>
                         )}
-                        {res.scholarUrl && (
+                        {res.scholarUrl && !res.imageUrl && (
                           <a
                             href={res.scholarUrl}
                             target="_blank"
@@ -162,14 +162,44 @@ export default function BrowserViewport({ browser, activity, onDirectClick }) {
                         )}
                       </div>
                     </div>
-                    <div style={{ fontSize: 14, fontWeight: 700, color: '#3730a3', marginTop: 2 }}>
-                      {res.title}
-                    </div>
-                    {res.datasetUsed && (
-                      <div style={{ fontSize: 11, color: '#475569', marginTop: 3, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                        <strong>Dataset:</strong> {res.datasetUsed} · <strong>Accuracy:</strong> {res.accuracy}
+                    <div style={{ display: 'flex', gap: 10, alignItems: 'center', marginTop: 3 }}>
+                      {res.imageUrl && (
+                        <img
+                          src={res.imageUrl}
+                          alt={res.title}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            if (onImageClick) {
+                              onImageClick({
+                                url: res.fullImageUrl || res.imageUrl,
+                                thumbUrl: res.imageUrl,
+                                title: res.title,
+                                source: res.source,
+                              });
+                            }
+                          }}
+                          style={{
+                            width: 78,
+                            height: 54,
+                            objectFit: 'cover',
+                            borderRadius: 6,
+                            border: '1px solid #cbd5e1',
+                            cursor: 'zoom-in',
+                            flexShrink: 0,
+                          }}
+                        />
+                      )}
+                      <div>
+                        <div style={{ fontSize: 14, fontWeight: 700, color: '#3730a3' }}>
+                          {res.title}
+                        </div>
+                        {res.datasetUsed && (
+                          <div style={{ fontSize: 11, color: '#475569', marginTop: 3, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                            <strong>Dataset:</strong> {res.datasetUsed} · <strong>Accuracy:</strong> {res.accuracy}
+                          </div>
+                        )}
                       </div>
-                    )}
+                    </div>
                   </div>
                 ))}
               </div>

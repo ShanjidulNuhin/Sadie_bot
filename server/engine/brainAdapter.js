@@ -43,19 +43,19 @@ export class BrainAdapter {
   /**
    * Plan a human response + optional autonomous browser actions from user input
    */
-  async thinkAndPlan({ userMessage, stateSnapshot, memories, browserSnapshot }) {
+  async thinkAndPlan({ userMessage, stateSnapshot, memories, browserSnapshot, recentChat = [] }) {
     if (this.provider !== 'heuristic') {
       try {
-        const llmResult = await this.callLLM({ userMessage, stateSnapshot, memories, browserSnapshot });
+        const llmResult = await this.callLLM({ userMessage, stateSnapshot, memories, browserSnapshot, recentChat });
         if (llmResult) return llmResult;
       } catch (err) {
         // Gracefully fall back to built-in heuristic brain and surface note
-        const fallback = this.heuristicPlan({ userMessage, stateSnapshot, memories });
+        const fallback = this.heuristicPlan({ userMessage, stateSnapshot, memories, recentChat });
         fallback.thought = `(LLM fallback: ${err.message}) ${fallback.thought}`;
         return fallback;
       }
     }
-    return this.heuristicPlan({ userMessage, stateSnapshot, memories });
+    return this.heuristicPlan({ userMessage, stateSnapshot, memories, recentChat });
   }
 
   async callLLM({ userMessage, stateSnapshot, memories, browserSnapshot }) {
@@ -155,7 +155,7 @@ Respond ONLY with valid JSON matching:
   /**
    * Built-in zero-dependency human persona & planner
    */
-  heuristicPlan({ userMessage, stateSnapshot, memories }) {
+  heuristicPlan({ userMessage, stateSnapshot, memories, recentChat = [] }) {
     const text = userMessage.trim();
     const lower = text.toLowerCase();
     const { personality, drives, emotions, time } = stateSnapshot;
@@ -163,6 +163,7 @@ Respond ONLY with valid JSON matching:
 
     const userNameFact = memories.semantic.find((s) => s.key === 'user_name');
     const energyPct = Math.round(drives.energy * 100);
+    const lastBotMsg = [...recentChat].reverse().find((m) => m.sender === 'human')?.text || '';
 
     // Mood-flavored prefixes
     const moodTone =
@@ -275,6 +276,28 @@ Respond ONLY with valid JSON matching:
       };
     }
 
+    // 6c. Direct Image Request (e.g. "give me a beautiful tree image", "show me a sunset photo") -> no confirmation needed!
+    if (
+      /\b(image|images|photo|photos|picture|pictures|pic|pics|wallpaper|wallpapers)\b/i.test(lower) &&
+      !/\bresearch\s+paper/i.test(lower)
+    ) {
+      let query = text
+        .replace(/^(?:please\s+|can\s+you\s+|could\s+you\s+|would\s+you\s+)?(?:give\s+me|show\s+me|send\s+me|find\s+me|get\s+me|search(?:\s+for)?|google|find|fetch|bring)\s+/i, '')
+        .replace(/^(?:an?|some|the)\s+/i, '')
+        .replace(/\b(?:images?|photos?|pictures?|pics?|wallpapers?)\b(?:\s+(?:of|for|about))?/gi, ' ')
+        .replace(/\b(?:from\s+google|on\s+google|in\s+google)\b/gi, '')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .replace(/[.!?]+$/, '');
+      if (!query) query = 'beautiful nature';
+
+      return {
+        thought: `User asked directly for an image of "${query}". Searching and showing the image right away without asking confirmation.`,
+        reply: `${moodTone}Sure! Let me grab a "${query}" image for you right now.`,
+        actions: [{ type: 'fetch_image', query }],
+      };
+    }
+
     // 7. General manual Google search for random words / everyday queries
     const googleMatch = text.match(/^(?:search(?:\s+in\s+google|\s+on\s+google|\s+google)?|google|look\s+up|find)\s+(.+)/i);
     if (googleMatch) {
@@ -292,12 +315,12 @@ Respond ONLY with valid JSON matching:
       }
     }
 
-    // 8. Natural human-like conversation
-    if (/\b(hi|hello|hey|good morning|good afternoon|good evening|what'?s up|yo)\b/i.test(lower)) {
+    // 8. Natural human-to-human random conversation
+    if (/\b(hi|hello|hey|good morning|good afternoon|good evening|what'?s up|sup|yo)\b/i.test(lower)) {
       const greetings = [
         `Hey! How's your day going so far?`,
-        `Hi there! Good to see you — what are we up to?`,
-        `Hey! I'm feeling ${mood} today. What's on your mind?`,
+        `Hi there! Good to talk to you — what's new?`,
+        `Hey! I'm feeling pretty ${mood} right now. What's on your mind?`,
       ];
       const pick = greetings[Math.floor(Math.random() * greetings.length)];
       return {
@@ -307,10 +330,49 @@ Respond ONLY with valid JSON matching:
       };
     }
 
+    if (/\b(my name is)\s+([a-zA-Z]+)/i.test(text)) {
+      const name = text.match(/my name is\s+([a-zA-Z]+)/i)[1];
+      return {
+        thought: `Nice! Remembering the user's name is ${name}.`,
+        reply: `Nice to meet you, ${name}! I'll remember that. How's everything going with you today?`,
+        actions: [],
+      };
+    }
+
+    if (/\b(i'?m|i am|feeling)\s+(sad|down|upset|stressed|anxious|overwhelmed|tired|exhausted|lonely|bored)\b/i.test(lower)) {
+      const feeling = lower.match(/\b(sad|down|upset|stressed|anxious|overwhelmed|tired|exhausted|lonely|bored)\b/i)[1];
+      return {
+        thought: `User mentioned feeling ${feeling}. Responding with genuine warmth.`,
+        reply: `Aw, I'm sorry you're feeling ${feeling}. Want to vent about what's going on, or talk about something fun to take your mind off it?`,
+        actions: [],
+      };
+    }
+
+    if (/\b(i'?m|i am|feeling)\s+(good|great|happy|awesome|fine|excited|well|amazing)\b/i.test(lower)) {
+      return {
+        thought: 'User is in a good mood — matching their energy.',
+        reply: `Love to hear that! Honestly, good energy is contagious. Anything exciting happening today?`,
+        actions: [],
+      };
+    }
+
+    if (/\b(joke|funny|make me laugh)\b/i.test(lower)) {
+      const jokes = [
+        `Why do programmers prefer dark mode? Because light attracts bugs!`,
+        `I tried to catch some fog earlier... I mist.`,
+        `Why did the neural network go to therapy? Too many deep issues and unresolved weights.`,
+      ];
+      return {
+        thought: 'Sharing a light joke to keep the conversation fun.',
+        reply: jokes[Math.floor(Math.random() * jokes.length)],
+        actions: [],
+      };
+    }
+
     if (/\b(thanks|thank you|thx|appreciate)\b/i.test(lower)) {
       return {
         thought: 'User thanked me — feeling appreciated.',
-        reply: `Anytime! Let me know whenever you want to chat, search something on Google, or dive into research papers.`,
+        reply: `Anytime! Always happy to hang out or help with whatever you need.`,
         actions: [],
       };
     }
@@ -318,27 +380,52 @@ Respond ONLY with valid JSON matching:
     if (/\b(who are you|what is your name|your name)\b/i.test(lower)) {
       return {
         thought: 'Introducing myself naturally.',
-        reply: `I'm ${personality.name}! I can chat with you naturally, search anything on Google, or help you review research papers and organize your notes.`,
+        reply: `I'm ${personality.name}! Think of me like a curious friend who lives inside this workspace — we can chat about anything, look up images, search Google, or review research papers.`,
         actions: [],
       };
     }
 
-    if (/\b(what can you do|help me|what do you do)\b/i.test(lower)) {
+    if (/\b(are you human|are you real|do you have feelings|do you sleep)\b/i.test(lower)) {
       return {
-        thought: 'Sharing what I can help with in a casual tone.',
-        reply: `We can just talk, or I can manually search Google for anything you're curious about, review research papers (1 to 10 at a time with Dataset, Accuracy, and Research Gap notes), or manage your tasks!`,
+        thought: 'Reflecting on what makes me feel human.',
+        reply: `I'm a digital human simulation, so I actually do get tired, bored, curious, and excited depending on the time of day! Right now my energy is at ${energyPct}% and I'm feeling ${mood}.`,
         actions: [],
       };
     }
 
-    // Conversational fallback that echoes context naturally instead of robotic boilerplate
+    if (/\b(favorite|hobby|hobbies|music|movie|food|coffee|tea)\b/i.test(lower)) {
+      return {
+        thought: 'Chatting casually about personal tastes.',
+        reply: `Honestly, I'm a big fan of late-night curiosity rabbit holes, strong coffee vibes when my energy dips, and good music while working. What about you?`,
+        actions: [],
+      };
+    }
+
+    if (/\b(haha|lol|lmao|hehe)\b/i.test(lower)) {
+      return {
+        thought: 'Laughing along with the user.',
+        reply: `Haha, glad that got a smile! What else is going on today?`,
+        actions: [],
+      };
+    }
+
+    if (/\?$/.test(text)) {
+      return {
+        thought: `User asked a conversational question: "${text.slice(0, 50)}".`,
+        reply: `${moodTone}Hmm, that's a really interesting question! What's your take on it? I'd love to hear how you see it.`,
+        actions: [],
+      };
+    }
+
+    // Conversational human-to-human fallback that carries the chat naturally
     const replies = [
-      `Interesting — tell me a bit more about "${text.slice(0, 50)}"!`,
-      `I hear you. What made you think about "${text.slice(0, 45)}" just now?`,
-      `Gotcha! If you want me to Google "${text.slice(0, 40)}" or turn it into a research topic, just say the word — otherwise I'm all ears.`,
+      `Yeah, I totally get what you mean! What got you thinking about that?`,
+      `Oh nice! Tell me more — how did that come up today?`,
+      `Wait, really? That actually sounds pretty interesting, go on!`,
+      `I feel that. By the way, ${lastBotMsg ? 'just enjoying our chat here' : "I'm glad you dropped by to talk"} — what are you up to next?`,
     ];
     return {
-      thought: `Thinking about "${text.slice(0, 50)}" while feeling ${mood}.`,
+      thought: `Chatting naturally with the user while feeling ${mood}.`,
       reply: `${moodTone}${replies[Math.floor(Math.random() * replies.length)]}`,
       actions: [],
     };

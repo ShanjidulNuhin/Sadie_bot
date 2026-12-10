@@ -21,17 +21,18 @@ import {
   Trash2,
   Volume2,
   VolumeX,
+  X,
   Zap,
 } from 'lucide-react';
 import Avatar from './components/Avatar.jsx';
 import BrowserViewport from './components/BrowserViewport.jsx';
 
 const QUICK_TASKS = [
+  'a beautiful tree image',
   'research paper',
   'search latest AI news',
+  "Hey, how's your day going?",
   'Add a task: Compare baseline accuracies',
-  'How are you feeling right now?',
-  'Take a rest break',
 ];
 
 const MALE_VOICE_RE = /\b(david|mark|guy|daniel|alex|fred|george|james|ryan|thomas|oliver|male)\b/i;
@@ -79,6 +80,7 @@ export default function App() {
   const [copiedNoteId, setCopiedNoteId] = useState(null);
   const [showNewNote, setShowNewNote] = useState(false);
   const [newNoteForm, setNewNoteForm] = useState({ title: '', body: '' });
+  const [lightboxImage, setLightboxImage] = useState(null);
 
   const [brainForm, setBrainForm] = useState({
     provider: 'heuristic',
@@ -136,13 +138,23 @@ export default function App() {
     return () => ws.close();
   }, []);
 
-  // Load available browser TTS voices
+  // Load available browser TTS voices + Esc listener for big-screen image lightbox
   useEffect(() => {
-    if (!('speechSynthesis' in window)) return;
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') setLightboxImage(null);
+    };
+    window.addEventListener('keydown', onKeyDown);
+
+    if (!('speechSynthesis' in window)) {
+      return () => window.removeEventListener('keydown', onKeyDown);
+    }
     const loadVoices = () => setVoices(window.speechSynthesis.getVoices());
     loadVoices();
     window.speechSynthesis.addEventListener('voiceschanged', loadVoices);
-    return () => window.speechSynthesis.removeEventListener('voiceschanged', loadVoices);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.speechSynthesis.removeEventListener('voiceschanged', loadVoices);
+    };
   }, []);
 
   const speakText = (text, genderOverride) => {
@@ -532,6 +544,7 @@ export default function App() {
               browser={snapshot?.browser}
               activity={human?.activity}
               onDirectClick={handleBrowserDirectClick}
+              onImageClick={(img) => setLightboxImage(img)}
             />
           </div>
 
@@ -594,6 +607,26 @@ export default function App() {
                   {(snapshot?.chat || []).map((m) => (
                     <div key={m.id} className={`chat-bubble ${m.sender}`}>
                       <div>{m.text}</div>
+                      {Array.isArray(m.images) && m.images.length > 0 && (
+                        <div className="chat-image-grid">
+                          {m.images.map((img, idx) => (
+                            <button
+                              key={`${m.id}-img-${idx}`}
+                              type="button"
+                              className="chat-image-btn"
+                              onClick={() => setLightboxImage(img)}
+                              title="Click to view in big screen"
+                            >
+                              <img
+                                src={img.thumbUrl || img.url}
+                                alt={img.title || 'Image result'}
+                                className="chat-image-thumb"
+                              />
+                              <span className="chat-image-caption">{img.title}</span>
+                            </button>
+                          ))}
+                        </div>
+                      )}
                     </div>
                   ))}
                   <div ref={chatEndRef} />
@@ -944,6 +977,37 @@ export default function App() {
           </div>
         </div>
       </div>
+
+      {/* Big Screen Image Lightbox Modal */}
+      {lightboxImage && (
+        <div className="lightbox-overlay" onClick={() => setLightboxImage(null)}>
+          <div className="lightbox-content" onClick={(e) => e.stopPropagation()}>
+            <div className="lightbox-header">
+              <div>
+                <strong>{lightboxImage.title || 'Image Preview'}</strong>
+                {lightboxImage.source && (
+                  <span style={{ marginLeft: 8, fontSize: 12, color: '#94a3b8' }}>
+                    · {lightboxImage.source}
+                  </span>
+                )}
+              </div>
+              <button
+                type="button"
+                className="pill-btn"
+                onClick={() => setLightboxImage(null)}
+                aria-label="Close big screen image"
+              >
+                <X size={15} /> Close
+              </button>
+            </div>
+            <img
+              src={lightboxImage.url || lightboxImage.thumbUrl}
+              alt={lightboxImage.title || 'Full view'}
+              className="lightbox-img"
+            />
+          </div>
+        </div>
+      )}
     </div>
   );
 }

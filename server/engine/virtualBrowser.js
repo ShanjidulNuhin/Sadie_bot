@@ -532,6 +532,28 @@ export class VirtualBrowser {
     ];
   }
 
+  setImageSearchResults(query, imgData) {
+    const q = String(query || '').trim();
+    const encoded = encodeURIComponent(q);
+    this.searchQuery = q;
+    this.portalLinks = [
+      { name: 'Google Images', url: `https://www.google.com/search?tbm=isch&q=${encoded}` },
+      { name: 'Wikimedia Commons', url: `https://commons.wikimedia.org/w/index.php?search=${encoded}` },
+    ];
+    this.researchStatus = `Direct images found for "${q}"`;
+    this.searchResults = (imgData.images || []).map((img, idx) => ({
+      id: `img-${idx + 1}-${Date.now().toString(36)}`,
+      title: img.title || q,
+      domain: img.source || 'Image Search',
+      source: img.source || 'Image Search',
+      imageUrl: img.thumbUrl || img.url,
+      fullImageUrl: img.url || img.thumbUrl,
+      url: img.url,
+      summary: `Direct image result for "${q}" (${img.source}). Click to view in big screen.`,
+      paragraphs: [`Direct image for "${q}" from ${img.source}.`],
+    }));
+  }
+
   deleteNote(id) {
     const before = this.notes.length;
     this.notes = this.notes.filter((n) => n.id !== id);

@@ -5,6 +5,7 @@ import { MemoryStore } from './memoryStore.js';
 import { VirtualBrowser } from './virtualBrowser.js';
 import { BrainAdapter } from './brainAdapter.js';
 import { searchAcademicPapers } from './researchService.js';
+import { searchImages } from './imageService.js';
 import {
   calculateReadingDelayMs,
   generateHumanMousePath,
@@ -79,13 +80,14 @@ export class HumanAgent extends EventEmitter {
     return entry;
   }
 
-  addChatMessage(sender, text) {
+  addChatMessage(sender, text, extra = {}) {
     const entry = {
       id: `msg_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
       sender, // 'user' | 'human'
       text,
       mood: this.state.getMood(),
       timestamp: new Date().toISOString(),
+      ...extra,
     };
     this.chatHistory.push(entry);
     if (this.chatHistory.length > 100) this.chatHistory.shift();
@@ -125,7 +127,7 @@ export class HumanAgent extends EventEmitter {
 
     // Multi-turn conversational research flow
     if (this.researchDialog?.step === 'confirm_help') {
-      if (/^(yes|yeah|yep|yup|sure|ok|okay|please|y|of course|definitely)\b/i.test(clean)) {
+      if (/^(yes|confirm|confirmed|yeah|yep|yup|sure|ok|okay|please|y|of course|definitely)\b/i.test(clean)) {
         this.researchDialog = { step: 'awaiting_topic' };
         this.state.activity = 'awake_idle';
         const replyMsg = this.addChatMessage(
@@ -145,11 +147,11 @@ export class HumanAgent extends EventEmitter {
         return { reply: replyMsg, researchDialog: null };
       }
 
-      // If they answered with something else, gently ask yes/no
+      // If they answered with something else, gently ask yes/confirm or no
       this.state.activity = 'awake_idle';
       const replyMsg = this.addChatMessage(
         'human',
-        'Just let me know — yes if you want me to help you for research, or no if you need something else!'
+        'Just say yes or confirm if you want me to help you for research, or no if you need something else!'
       );
       this.broadcastState();
       return { reply: replyMsg, researchDialog: this.researchDialog };
@@ -236,6 +238,7 @@ export class HumanAgent extends EventEmitter {
       stateSnapshot: this.state.getSnapshot(),
       memories,
       browserSnapshot: this.browser.getSnapshot(),
+      recentChat: this.chatHistory.slice(-8),
     });
 
     this.addThought(plan.thought, 'reasoning');
@@ -315,6 +318,9 @@ export class HumanAgent extends EventEmitter {
 
   async executeSingleAction(action) {
     switch (action.type) {
+      case 'fetch_image':
+        await this.actFetchImage(action.query || 'beautiful tree');
+        break;
       case 'google_search':
         await this.actGoogleSearch(action.query || 'weather today');
         break;
@@ -395,6 +401,33 @@ export class HumanAgent extends EventEmitter {
       this.browser.applyKeystroke(step);
       this.emit('browser', this.browser.getSnapshot());
     }
+  }
+
+  async actFetchImage(query) {
+    this.addThought(`Searching for "${query}" images to show directly in chat.`, 'action');
+    await this.humanMoveAndClick('tab:tab-1');
+    if (this.browser.getActiveTab().url.startsWith('browser://article/')) {
+      await this.humanMoveAndClick('backToSearch');
+    }
+
+    await this.humanType('searchInput', query);
+    await sleep(160 + Math.random() * 120);
+    await this.humanMoveAndClick('searchBtn');
+
+    const imgData = await searchImages(query, { limit: 3 });
+    this.browser.setImageSearchResults(query, imgData);
+    this.emit('browser', this.browser.getSnapshot());
+    this.state.activity = 'reading';
+    this.broadcastState();
+    await sleep(320);
+
+    this.addChatMessage(
+      'human',
+      `Here ${imgData.images.length > 1 ? 'are some images' : 'is an image'} for "${query}" — click any image to view it in big screen!`,
+      { images: imgData.images }
+    );
+    this.state.applyEvent('discovery', 0.6);
+    this.broadcastState();
   }
 
   async actGoogleSearch(query) {
