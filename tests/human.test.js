@@ -13,7 +13,7 @@ import {
   extractStructuredResearchFields,
   searchAcademicPapers,
 } from '../server/engine/researchService.js';
-import { parseKnowledgeQuery } from '../server/engine/knowledgeService.js';
+import { formatToTwoLines, parseKnowledgeQuery } from '../server/engine/knowledgeService.js';
 import { BrainAdapter } from '../server/engine/brainAdapter.js';
 
 test('HumanStateEngine adjusts typing speed & typo rate under fatigue', () => {
@@ -257,4 +257,18 @@ test('knowledgeService and BrainAdapter route factual & movie-list queries inste
     memories,
   });
   assert.ok(tiredPlan.reply.toLowerCase().includes('tired'));
+
+  const parsedWeather = parseKnowledgeQuery('What is the weather in dhaka today?');
+  assert.equal(parsedWeather.aspect, 'weather');
+  assert.equal(parsedWeather.subject.toLowerCase(), 'dhaka');
+
+  const weatherPlan = brain.heuristicPlan({
+    userMessage: 'What is the weather in dhaka today?',
+    stateSnapshot,
+    memories,
+  });
+  assert.equal(weatherPlan.actions[0]?.type, 'lookup_knowledge');
+
+  const twoLine = formatToTwoLines('Sentence one is short. Sentence two is clear. Sentence three should be trimmed.', 2);
+  assert.equal(twoLine, 'Sentence one is short. Sentence two is clear.');
 });

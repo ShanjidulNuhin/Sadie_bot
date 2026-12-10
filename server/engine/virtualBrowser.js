@@ -559,10 +559,10 @@ export class VirtualBrowser {
     this.searchQuery = q;
     this.portalLinks = [
       { name: 'Google Search', url: result.googleUrl },
-      { name: result.source || 'Reference', url: result.url },
+      ...(Array.isArray(result.sources) ? result.sources : [{ name: result.source || 'Reference', url: result.url }]),
     ];
     this.researchStatus = result.found
-      ? `Answer from ${result.source} for "${q}"`
+      ? `Collected from ${result.source} for "${q}"`
       : `Google Search fallback for "${q}"`;
 
     const paragraphs = [];

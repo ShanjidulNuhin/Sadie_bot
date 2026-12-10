@@ -370,16 +370,20 @@ Respond ONLY with valid JSON matching:
       };
     }
 
-    // 7c. Factual Knowledge / List Queries (e.g. "give/tell me movie list of sadie sink", "who is ...", "list of ...")
+    // 7c. Factual Knowledge / Weather / Live Info / List Queries
+    const isPersonalQuestion = /\b(about your|about you|your day|you up to|your favorite|do you like|with you|how are u)\b/i.test(
+      lower
+    );
     const isFactualRequest =
-      /\b(give\s*\/?\s*tell\s+me|give\s+me|tell\s+me|show\s+me|list\s+of|movie\s+list|film\s+list|filmography|movies\s+(?:of|by|with|starring)|films\s+(?:of|by|with)|songs\s+(?:of|by)|albums\s+(?:of|by)|books\s+(?:of|by)|discography|bibliography|biography\s+of|facts\s+about|history\s+of|who\s+is|who\s+was|what\s+is\s+(?:the\s+)?(?!your\s+name)|what\s+are)\b/i.test(
+      !isPersonalQuestion &&
+      /\b(weather|temperature|forecast|humidity|raining|give\s*\/?\s*tell\s+me|give\s+me|tell\s+me|show\s+me|list\s+of|movie\s+list|film\s+list|filmography|movies\s+(?:of|by|with|starring)|films\s+(?:of|by|with)|songs\s+(?:of|by)|albums\s+(?:of|by)|books\s+(?:of|by)|discography|bibliography|biography\s+of|facts\s+about|history\s+of|who\s+is|who\s+was|who\s+won|where\s+is|when\s+is|when\s+was|when\s+did|how\s+many|how\s+much|how\s+tall|how\s+far|how\s+old|what\s+is\s+(?:the\s+)?(?!your\s+name)|what\s+are|what'?s\s+the|population\s+of|capital\s+of|price\s+of)\b/i.test(
         lower
-      ) && !/\b(about your|about you)\b/i.test(lower);
+      );
 
     if (isFactualRequest) {
       return {
-        thought: `User asked for factual info/list: "${text}". Looking it up across Wikipedia & Google.`,
-        reply: `${moodTone}Sure, let me look that up for you right now!`,
+        thought: `User asked for live/factual info: "${text}". Collecting information across websites to reply concisely.`,
+        reply: `${moodTone}Let me check the web for that and get back to you in a second!`,
         actions: [{ type: 'lookup_knowledge', query: text }],
       };
     }
