@@ -554,6 +554,40 @@ export class VirtualBrowser {
     }));
   }
 
+  setKnowledgeResult(result) {
+    const q = result.subject || result.query;
+    this.searchQuery = q;
+    this.portalLinks = [
+      { name: 'Google Search', url: result.googleUrl },
+      { name: result.source || 'Reference', url: result.url },
+    ];
+    this.researchStatus = result.found
+      ? `Answer from ${result.source} for "${q}"`
+      : `Google Search fallback for "${q}"`;
+
+    const paragraphs = [];
+    if (result.summary) paragraphs.push(result.summary);
+    if (result.items?.length > 0) {
+      paragraphs.push(
+        `${result.sectionTitle ? result.sectionTitle + ': ' : ''}\n` +
+          result.items.map((it, idx) => `${idx + 1}. ${it}`).join('\n')
+      );
+    }
+
+    this.searchResults = [
+      {
+        id: `know-${Date.now().toString(36)}`,
+        title: result.subject || q,
+        domain: result.source || 'Knowledge Lookup',
+        source: result.source || 'Knowledge Lookup',
+        url: result.url,
+        scholarUrl: result.googleUrl,
+        summary: result.summary || `Information for "${q}"`,
+        paragraphs: paragraphs.length > 0 ? paragraphs : [`Lookup for "${q}"`],
+      },
+    ];
+  }
+
   deleteNote(id) {
     const before = this.notes.length;
     this.notes = this.notes.filter((n) => n.id !== id);

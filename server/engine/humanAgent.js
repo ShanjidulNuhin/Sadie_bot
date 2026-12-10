@@ -6,6 +6,7 @@ import { VirtualBrowser } from './virtualBrowser.js';
 import { BrainAdapter } from './brainAdapter.js';
 import { searchAcademicPapers } from './researchService.js';
 import { searchImages } from './imageService.js';
+import { lookupKnowledge, parseKnowledgeQuery } from './knowledgeService.js';
 import {
   calculateReadingDelayMs,
   generateHumanMousePath,
@@ -321,6 +322,9 @@ export class HumanAgent extends EventEmitter {
       case 'fetch_image':
         await this.actFetchImage(action.query || 'beautiful tree');
         break;
+      case 'lookup_knowledge':
+        await this.actLookupKnowledge(action.query || '');
+        break;
       case 'google_search':
         await this.actGoogleSearch(action.query || 'weather today');
         break;
@@ -427,6 +431,52 @@ export class HumanAgent extends EventEmitter {
       { images: imgData.images }
     );
     this.state.applyEvent('discovery', 0.6);
+    this.broadcastState();
+  }
+
+  async actLookupKnowledge(query) {
+    const parsed = parseKnowledgeQuery(query);
+    this.addThought(`Looking up "${parsed.subject}" (${parsed.aspect}) for the user.`, 'action');
+    await this.humanMoveAndClick('tab:tab-1');
+    if (this.browser.getActiveTab().url.startsWith('browser://article/')) {
+      await this.humanMoveAndClick('backToSearch');
+    }
+
+    await this.humanType('searchInput', parsed.subject || query);
+    await sleep(160 + Math.random() * 120);
+    await this.humanMoveAndClick('searchBtn');
+
+    const result = await lookupKnowledge(query);
+    this.browser.setKnowledgeResult(result);
+    this.emit('browser', this.browser.getSnapshot());
+    this.state.activity = 'reading';
+    this.broadcastState();
+    await sleep(320);
+
+    const first = this.browser.searchResults[0];
+    if (first) {
+      await this.humanMoveAndClick(`result:${first.id}`);
+    }
+
+    if (result.found) {
+      const parts = [];
+      if (result.summary) {
+        parts.push(result.summary);
+      }
+      if (result.items.length > 0) {
+        const heading = result.sectionTitle
+          ? `${result.subject} — ${result.sectionTitle}:`
+          : `${result.subject}:`;
+        parts.push(`${heading}\n${result.items.map((item, i) => `${i + 1}. ${item}`).join('\n')}`);
+      }
+      this.addChatMessage('human', parts.join('\n\n'));
+      this.state.applyEvent('discovery', 0.7);
+    } else {
+      this.addChatMessage(
+        'human',
+        `I couldn't reach Wikipedia/web lookup right now, so I set up a Google Search for "${query}" in the browser viewport — click "Google Search ↗" there to open it directly!`
+      );
+    }
     this.broadcastState();
   }
 

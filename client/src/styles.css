@@ -454,6 +454,7 @@ body {
   border-radius: 12px;
   font-size: 13px;
   line-height: 1.45;
+  white-space: pre-wrap;
 }
 
 .chat-bubble.user {

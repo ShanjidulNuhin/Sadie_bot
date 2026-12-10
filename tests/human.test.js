@@ -13,6 +13,8 @@ import {
   extractStructuredResearchFields,
   searchAcademicPapers,
 } from '../server/engine/researchService.js';
+import { parseKnowledgeQuery } from '../server/engine/knowledgeService.js';
+import { BrainAdapter } from '../server/engine/brainAdapter.js';
 
 test('HumanStateEngine adjusts typing speed & typo rate under fatigue', () => {
   const fresh = new HumanStateEngine({ energy: 0.95 });
@@ -224,4 +226,35 @@ test('HumanAgent handles conversational research-paper confirm flow and manual G
   assert.ok(lastImgMsg.images[0].url || lastImgMsg.images[0].thumbUrl);
 
   agent.stopLoop();
+});
+
+test('knowledgeService and BrainAdapter route factual & movie-list queries instead of casual chat', () => {
+  const parsed = parseKnowledgeQuery('give/tell me movie list of sadie sink');
+  assert.equal(parsed.subject.toLowerCase(), 'sadie sink');
+  assert.equal(parsed.aspect, 'movies');
+
+  const brain = new BrainAdapter();
+  const stateSnapshot = new HumanStateEngine().getSnapshot();
+  const memories = { episodic: [], semantic: [] };
+
+  const moviePlan = brain.heuristicPlan({
+    userMessage: 'give/tell me movie list of sadie sink',
+    stateSnapshot,
+    memories,
+  });
+  assert.equal(moviePlan.actions[0]?.type, 'lookup_knowledge');
+
+  const whoPlan = brain.heuristicPlan({
+    userMessage: 'who is Sadie Sink',
+    stateSnapshot,
+    memories,
+  });
+  assert.equal(whoPlan.actions[0]?.type, 'lookup_knowledge');
+
+  const tiredPlan = brain.heuristicPlan({
+    userMessage: 'Hey, I am feeling tired today',
+    stateSnapshot,
+    memories,
+  });
+  assert.ok(tiredPlan.reply.toLowerCase().includes('tired'));
 });

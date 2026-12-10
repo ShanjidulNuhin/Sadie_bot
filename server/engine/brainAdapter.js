@@ -298,7 +298,7 @@ Respond ONLY with valid JSON matching:
       };
     }
 
-    // 7. General manual Google search for random words / everyday queries
+    // 7a. General manual Google search for random words / everyday queries
     const googleMatch = text.match(/^(?:search(?:\s+in\s+google|\s+on\s+google|\s+google)?|google|look\s+up|find)\s+(.+)/i);
     if (googleMatch) {
       const query = googleMatch[1]
@@ -315,30 +315,7 @@ Respond ONLY with valid JSON matching:
       }
     }
 
-    // 8. Natural human-to-human random conversation
-    if (/\b(hi|hello|hey|good morning|good afternoon|good evening|what'?s up|sup|yo)\b/i.test(lower)) {
-      const greetings = [
-        `Hey! How's your day going so far?`,
-        `Hi there! Good to talk to you — what's new?`,
-        `Hey! I'm feeling pretty ${mood} right now. What's on your mind?`,
-      ];
-      const pick = greetings[Math.floor(Math.random() * greetings.length)];
-      return {
-        thought: `${userNameFact ? 'Nice hearing from them again.' : 'Friendly greeting.'} Mood is ${mood}.`,
-        reply: `${moodTone}${pick}`,
-        actions: [],
-      };
-    }
-
-    if (/\b(my name is)\s+([a-zA-Z]+)/i.test(text)) {
-      const name = text.match(/my name is\s+([a-zA-Z]+)/i)[1];
-      return {
-        thought: `Nice! Remembering the user's name is ${name}.`,
-        reply: `Nice to meet you, ${name}! I'll remember that. How's everything going with you today?`,
-        actions: [],
-      };
-    }
-
+    // 7b. Personal / App-specific / Emotional chat checks BEFORE factual lookup
     if (/\b(i'?m|i am|feeling)\s+(sad|down|upset|stressed|anxious|overwhelmed|tired|exhausted|lonely|bored)\b/i.test(lower)) {
       const feeling = lower.match(/\b(sad|down|upset|stressed|anxious|overwhelmed|tired|exhausted|lonely|bored)\b/i)[1];
       return {
@@ -369,14 +346,6 @@ Respond ONLY with valid JSON matching:
       };
     }
 
-    if (/\b(thanks|thank you|thx|appreciate)\b/i.test(lower)) {
-      return {
-        thought: 'User thanked me — feeling appreciated.',
-        reply: `Anytime! Always happy to hang out or help with whatever you need.`,
-        actions: [],
-      };
-    }
-
     if (/\b(who are you|what is your name|your name)\b/i.test(lower)) {
       return {
         thought: 'Introducing myself naturally.',
@@ -385,10 +354,64 @@ Respond ONLY with valid JSON matching:
       };
     }
 
+    if (/\b(what can you do|help me|what do you do)\b/i.test(lower)) {
+      return {
+        thought: 'Sharing what I can help with in a casual tone.',
+        reply: `We can just talk, or I can look up movies/facts/lists, fetch images, search Google, or review research papers (1 to 10 at a time with Dataset, Accuracy, and Research Gap notes)!`,
+        actions: [],
+      };
+    }
+
     if (/\b(are you human|are you real|do you have feelings|do you sleep)\b/i.test(lower)) {
       return {
         thought: 'Reflecting on what makes me feel human.',
         reply: `I'm a digital human simulation, so I actually do get tired, bored, curious, and excited depending on the time of day! Right now my energy is at ${energyPct}% and I'm feeling ${mood}.`,
+        actions: [],
+      };
+    }
+
+    // 7c. Factual Knowledge / List Queries (e.g. "give/tell me movie list of sadie sink", "who is ...", "list of ...")
+    const isFactualRequest =
+      /\b(give\s*\/?\s*tell\s+me|give\s+me|tell\s+me|show\s+me|list\s+of|movie\s+list|film\s+list|filmography|movies\s+(?:of|by|with|starring)|films\s+(?:of|by|with)|songs\s+(?:of|by)|albums\s+(?:of|by)|books\s+(?:of|by)|discography|bibliography|biography\s+of|facts\s+about|history\s+of|who\s+is|who\s+was|what\s+is\s+(?:the\s+)?(?!your\s+name)|what\s+are)\b/i.test(
+        lower
+      ) && !/\b(about your|about you)\b/i.test(lower);
+
+    if (isFactualRequest) {
+      return {
+        thought: `User asked for factual info/list: "${text}". Looking it up across Wikipedia & Google.`,
+        reply: `${moodTone}Sure, let me look that up for you right now!`,
+        actions: [{ type: 'lookup_knowledge', query: text }],
+      };
+    }
+
+    // 8. Natural human-to-human random conversation
+    if (/\b(hi|hello|hey|good morning|good afternoon|good evening|what'?s up|sup|yo)\b/i.test(lower)) {
+      const greetings = [
+        `Hey! How's your day going so far?`,
+        `Hi there! Good to talk to you — what's new?`,
+        `Hey! I'm feeling pretty ${mood} right now. What's on your mind?`,
+      ];
+      const pick = greetings[Math.floor(Math.random() * greetings.length)];
+      return {
+        thought: `${userNameFact ? 'Nice hearing from them again.' : 'Friendly greeting.'} Mood is ${mood}.`,
+        reply: `${moodTone}${pick}`,
+        actions: [],
+      };
+    }
+
+    if (/\b(my name is)\s+([a-zA-Z]+)/i.test(text)) {
+      const name = text.match(/my name is\s+([a-zA-Z]+)/i)[1];
+      return {
+        thought: `Nice! Remembering the user's name is ${name}.`,
+        reply: `Nice to meet you, ${name}! I'll remember that. How's everything going with you today?`,
+        actions: [],
+      };
+    }
+
+    if (/\b(thanks|thank you|thx|appreciate)\b/i.test(lower)) {
+      return {
+        thought: 'User thanked me — feeling appreciated.',
+        reply: `Anytime! Always happy to hang out or help with whatever you need.`,
         actions: [],
       };
     }
