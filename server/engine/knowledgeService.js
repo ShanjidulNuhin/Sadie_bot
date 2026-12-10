@@ -73,7 +73,7 @@ export function extractRequestedCount(text, defaultCount = 1) {
   }
 
   const nounMatch = str.match(
-    /\b(\d{1,2})\s+(?:[a-z]+\s+){0,3}(?:images?|photos?|pictures?|pics?|wallpapers?|locations?|places?|spots?|destinations?|cities|countries|movies?|films?|shows?|series|songs?|albums?|books?|novels?|things?|items?|ideas?|facts?|examples?|tips?|reasons?|restaurants?|hotels?|attractions?|foods?|recipes?)\b/i
+    /\b(\d{1,2})\s+(?:[a-z]+\s+){0,3}(?:more|another|next|images?|photos?|pictures?|pics?|wallpapers?|locations?|places?|spots?|destinations?|cities|countries|movies?|films?|shows?|series|songs?|albums?|books?|novels?|things?|items?|ideas?|facts?|examples?|tips?|reasons?|restaurants?|hotels?|attractions?|foods?|recipes?)\b/i
   );
   if (nounMatch) {
     return {

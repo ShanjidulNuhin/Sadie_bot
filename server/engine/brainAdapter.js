@@ -279,10 +279,16 @@ Respond ONLY with valid JSON matching:
       };
     }
 
-    // 6c. Direct Image Request (supports "give me 10 sadie sink images", "give me sadie sink image" -> default 1, "give me more image")
+    // 6c. Direct Image Request (supports "give me 10 sadie sink images", "give me sadie sink image", "give me 10 more", "10 more")
+    const isImageFollowUp =
+      topicContext?.kind === 'image' &&
+      /^(?:(?:please\s+)?(?:give\s+me|show\s+me|send\s+me|get\s+me|find\s+me)\s+)?(?:(?:\d{1,2}\s+)?(?:more|another|next)|more\s+\d{1,2})(?:\s+(?:images?|photos?|pictures?|pics?|wallpapers?))?[.!?]*$/i.test(
+        lower
+      );
+
     if (
       (/\b(image|images|photo|photos|picture|pictures|pic|pics|wallpaper|wallpapers)\b/i.test(lower) ||
-        (topicContext?.kind === 'image' && /^(?:give\s+me\s+|show\s+me\s+|send\s+me\s+)?(?:more|another|next)\b/i.test(lower))) &&
+        isImageFollowUp) &&
       !/\bresearch\s+paper/i.test(lower)
     ) {
       const wantsMore = /\b(more|another|other|different|next|again)\b/i.test(lower);

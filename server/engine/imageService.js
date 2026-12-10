@@ -2,16 +2,13 @@
  * HD Direct Image Search Service
  *
  * Fetches high-definition (HD: >= 1200px / Full Original) embeddable image URLs
- * from Wikimedia Commons, Wikipedia, and Openverse.
- * Prioritizes:
- *   1. Exact subject relevance (filename/title token match)
- *   2. Latest / most recent uploads (timestamp descending)
- *   3. HD resolution (1920px+ / original full-res)
- *   4. Excluding already-shown URLs so "give me more image" returns fresh results.
+ * from Wikimedia Commons (including Category & exact-phrase search), Wikipedia page images,
+ * and Openverse. Strictly filters out unrelated/off-topic images so follow-ups like
+ * "give me 10 more" stay 100% locked onto the requested subject.
  */
 
 const MIN_PREFERRED_HD_WIDTH = 1200;
-const MIN_ACCEPTABLE_WIDTH = 720;
+const MIN_ACCEPTABLE_WIDTH = 640;
 
 async function fetchJsonWithTimeout(url, timeoutMs = 5000) {
   const controller = new AbortController();
@@ -29,16 +26,22 @@ async function fetchJsonWithTimeout(url, timeoutMs = 5000) {
 }
 
 function isBadImageTitle(title) {
-  return /\b(icon|logo|flag|diagram|chart|map|signature|coat of arms|emblem)\b/i.test(String(title || ''));
+  return /\b(icon|logo|flag|diagram|chart|map|signature|coat of arms|emblem|commons-logo|wikidata|ambox|edit-clear|question_book)\b/i.test(
+    String(title || '')
+  );
 }
 
-function computeRelevanceScore(title, query) {
-  const tokens = String(query || '')
+function getQueryTokens(query) {
+  return String(query || '')
     .toLowerCase()
     .split(/[^a-z0-9]+/)
-    .filter((t) => t.length > 1 && !/^(hd|latest|new|recent|beautiful|best|nice)$/.test(t));
+    .filter((t) => t.length > 1 && !/^(hd|latest|new|recent|beautiful|best|nice|photo|image|picture)$/.test(t));
+}
+
+function computeRelevanceScore(textToCheck, query) {
+  const tokens = getQueryTokens(query);
   if (tokens.length === 0) return 1;
-  const hay = String(title || '').toLowerCase();
+  const hay = String(textToCheck || '').toLowerCase();
   let matched = 0;
   for (const tok of tokens) {
     if (hay.includes(tok)) matched += 1;
@@ -46,13 +49,35 @@ function computeRelevanceScore(title, query) {
   return matched / tokens.length;
 }
 
-async function searchWikimediaBatch(query, sortMode, limit, offset = 0) {
+function toTitleCaseUnderscore(query) {
+  return String(query || '')
+    .trim()
+    .split(/\s+/)
+    .map((w) => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase())
+    .join('_');
+}
+
+async function searchWikimediaBatch(gsrsearch, sortMode, limit, offset = 0) {
   const url =
     `https://commons.wikimedia.org/w/api.php?action=query&generator=search` +
-    `&gsrnamespace=6&gsrsearch=${encodeURIComponent(query)}&gsrlimit=${limit}&gsroffset=${offset}` +
+    `&gsrnamespace=6&gsrsearch=${encodeURIComponent(gsrsearch)}&gsrlimit=${limit}&gsroffset=${offset}` +
     `&gsrsort=${sortMode}&prop=imageinfo&iiprop=url|mime|size|timestamp&iiurlwidth=1920&format=json&origin=*`;
   const data = await fetchJsonWithTimeout(url);
-  const pages = Object.values(data?.query?.pages || {});
+  return parseCommonsPages(data?.query?.pages, gsrsearch);
+}
+
+async function searchWikimediaCategory(query, limit = 20) {
+  const catTitle = `Category:${toTitleCaseUnderscore(query)}`;
+  const url =
+    `https://commons.wikimedia.org/w/api.php?action=query&generator=categorymembers` +
+    `&gcmtitle=${encodeURIComponent(catTitle)}&gcmnamespace=6&gcmlimit=${limit}` +
+    `&prop=imageinfo&iiprop=url|mime|size|timestamp&iiurlwidth=1920&format=json&origin=*`;
+  const data = await fetchJsonWithTimeout(url);
+  return parseCommonsPages(data?.query?.pages, query, 1.0);
+}
+
+function parseCommonsPages(pagesObj, fallbackQuery, forcedRelevance = null) {
+  const pages = Object.values(pagesObj || {});
   const images = [];
   for (const page of pages) {
     const info = page?.imageinfo?.[0];
@@ -60,12 +85,12 @@ async function searchWikimediaBatch(query, sortMode, limit, offset = 0) {
     const mime = String(info.mime || '');
     if (!/^image\/(jpeg|jpg|png|webp)/i.test(mime)) continue;
 
-    const title = String(page.title || query).replace(/^File:/i, '').replace(/\.[^.]+$/, '');
+    const title = String(page.title || fallbackQuery).replace(/^File:/i, '').replace(/\.[^.]+$/, '');
     if (isBadImageTitle(title)) continue;
 
     const width = Number(info.width || info.thumbwidth || 0);
     const height = Number(info.height || info.thumbheight || 0);
-    if (width && width < MIN_ACCEPTABLE_WIDTH && height < 540) continue;
+    if (width && width < MIN_ACCEPTABLE_WIDTH && height < 480) continue;
 
     const fullUrl = info.url || info.thumburl;
     const hdThumb = info.thumburl || info.url;
@@ -80,59 +105,96 @@ async function searchWikimediaBatch(query, sortMode, limit, offset = 0) {
       height,
       timestampMs: Number.isFinite(tsMs) ? tsMs : 0,
       hd: width >= MIN_PREFERRED_HD_WIDTH || height >= 720,
+      forcedRelevance,
       source: 'Wikimedia Commons HD',
     });
   }
   return images;
 }
 
-async function searchWikimediaImages(query, limit = 6, offset = 0) {
-  const batchLimit = Math.max(12, limit * 4);
-  const [recentRes, relRes] = await Promise.allSettled([
-    searchWikimediaBatch(query, 'create_timestamp_desc', batchLimit, offset),
-    searchWikimediaBatch(query, 'relevance', batchLimit, offset),
+async function searchWikimediaImages(query, limit = 10, offset = 0) {
+  const batchLimit = Math.max(15, limit * 3);
+  const tokens = getQueryTokens(query);
+  const exactPhrase = tokens.length >= 2 ? `"${query.trim()}"` : query;
+
+  const [catRes, recentExactRes, relExactRes] = await Promise.allSettled([
+    searchWikimediaCategory(query, 30),
+    searchWikimediaBatch(exactPhrase, 'create_timestamp_desc', batchLimit, offset),
+    searchWikimediaBatch(exactPhrase, 'relevance', batchLimit, offset),
   ]);
+
   const combined = [];
-  if (recentRes.status === 'fulfilled') combined.push(...recentRes.value);
-  if (relRes.status === 'fulfilled') combined.push(...relRes.value);
+  if (catRes.status === 'fulfilled') combined.push(...catRes.value);
+  if (recentExactRes.status === 'fulfilled') combined.push(...recentExactRes.value);
+  if (relExactRes.status === 'fulfilled') combined.push(...relExactRes.value);
   return combined;
 }
 
-async function searchWikipediaImages(query, limit = 6) {
-  const url =
-    `https://en.wikipedia.org/w/api.php?action=query&generator=search` +
-    `&gsrsearch=${encodeURIComponent(query)}&gsrlimit=${Math.max(10, limit * 3)}` +
-    `&prop=pageimages|revisions&piprop=thumbnail|original&pithumbsize=1920&rvprop=timestamp&format=json&origin=*`;
-  const data = await fetchJsonWithTimeout(url);
-  const pages = Object.values(data?.query?.pages || {});
-  const images = [];
-  for (const page of pages) {
-    const orig = page?.original?.source;
-    const thumb = page?.thumbnail?.source;
-    const fullUrl = orig || thumb;
-    if (!fullUrl) continue;
+async function searchWikipediaPageImages(query, limit = 10) {
+  // First find the exact Wikipedia page matching the query (NOT unrelated pages)
+  const searchUrl =
+    `https://en.wikipedia.org/w/api.php?action=query&list=search` +
+    `&srsearch=${encodeURIComponent(query)}&srlimit=3&format=json&origin=*`;
+  const searchData = await fetchJsonWithTimeout(searchUrl);
+  const hits = searchData?.query?.search || [];
+  const bestHit = hits.find((h) => computeRelevanceScore(h.title, query) >= 0.5) || hits[0];
+  if (!bestHit?.title) return [];
 
+  const pageTitle = bestHit.title;
+  // Fetch main pageimage + all non-icon images attached to that page
+  const pageUrl =
+    `https://en.wikipedia.org/w/api.php?action=query&titles=${encodeURIComponent(pageTitle)}` +
+    `&prop=pageimages|images&piprop=thumbnail|original&pithumbsize=1920&imlimit=20&format=json&origin=*`;
+  const pageData = await fetchJsonWithTimeout(pageUrl);
+  const page = Object.values(pageData?.query?.pages || {})[0];
+  if (!page) return [];
+
+  const results = [];
+  const orig = page?.original?.source;
+  const thumb = page?.thumbnail?.source;
+  if (orig || thumb) {
     const width = Number(page?.original?.width || page?.thumbnail?.width || 0);
     const height = Number(page?.original?.height || page?.thumbnail?.height || 0);
-    if (width && width < MIN_ACCEPTABLE_WIDTH && height < 540) continue;
-
-    const revTs = page?.revisions?.[0]?.timestamp ? Date.parse(page.revisions[0].timestamp) : 0;
-    images.push({
-      title: page.title || query,
-      url: fullUrl,
-      thumbUrl: thumb || fullUrl,
-      width,
-      height,
-      timestampMs: Number.isFinite(revTs) ? revTs : 0,
-      hd: width >= MIN_PREFERRED_HD_WIDTH || height >= 720,
-      source: 'Wikipedia HD',
-    });
+    if (!width || width >= MIN_ACCEPTABLE_WIDTH || height >= 480) {
+      results.push({
+        title: pageTitle,
+        url: orig || thumb,
+        thumbUrl: thumb || orig,
+        width,
+        height,
+        timestampMs: Date.now(),
+        hd: width >= MIN_PREFERRED_HD_WIDTH || height >= 720,
+        forcedRelevance: computeRelevanceScore(pageTitle, query),
+        source: 'Wikipedia HD',
+      });
+    }
   }
-  return images;
+
+  // Also resolve image files embedded in that Wikipedia page (if relevant to query)
+  const fileTitles = (page.images || [])
+    .map((im) => im.title)
+    .filter((t) => t && !isBadImageTitle(t) && /\.(jpe?g|png|webp)$/i.test(t))
+    .slice(0, Math.max(8, limit));
+
+  if (fileTitles.length > 0) {
+    const infoUrl =
+      `https://commons.wikimedia.org/w/api.php?action=query&titles=${encodeURIComponent(fileTitles.join('|'))}` +
+      `&prop=imageinfo&iiprop=url|mime|size|timestamp&iiurlwidth=1920&format=json&origin=*`;
+    const infoData = await fetchJsonWithTimeout(infoUrl);
+    const pageImgs = parseCommonsPages(infoData?.query?.pages, pageTitle);
+    for (const img of pageImgs) {
+      // Only keep page images whose filename relates to the page/query
+      if (computeRelevanceScore(img.title, query) >= 0.5) {
+        results.push(img);
+      }
+    }
+  }
+
+  return results;
 }
 
-async function searchOpenverseImages(query, limit = 6, page = 1) {
-  const url = `https://api.openverse.org/v1/images/?q=${encodeURIComponent(query)}&page=${page}&page_size=${Math.max(15, limit * 5)}`;
+async function searchOpenverseImages(query, limit = 10, page = 1) {
+  const url = `https://api.openverse.org/v1/images/?q=${encodeURIComponent(query)}&page=${page}&page_size=${Math.max(20, limit * 3)}`;
   const data = await fetchJsonWithTimeout(url);
   const results = Array.isArray(data?.results) ? data.results : [];
   return results
@@ -140,12 +202,15 @@ async function searchOpenverseImages(query, limit = 6, page = 1) {
       if (!r.url) return false;
       const w = Number(r.width || 0);
       const h = Number(r.height || 0);
-      return (w === 0 && h === 0) || w >= MIN_ACCEPTABLE_WIDTH || h >= 540;
+      if (w > 0 && w < MIN_ACCEPTABLE_WIDTH && h < 480) return false;
+      const tagText = (r.tags || []).map((t) => t.name || '').join(' ');
+      return computeRelevanceScore(`${r.title || ''} ${tagText}`, query) >= 0.5;
     })
     .map((r) => {
       const width = Number(r.width || 0);
       const height = Number(r.height || 0);
       const tsMs = r.created_on ? Date.parse(r.created_on) : r.indexed_on ? Date.parse(r.indexed_on) : 0;
+      const tagText = (r.tags || []).map((t) => t.name || '').join(' ');
       return {
         title: r.title || query,
         url: r.url,
@@ -154,6 +219,7 @@ async function searchOpenverseImages(query, limit = 6, page = 1) {
         height,
         timestampMs: Number.isFinite(tsMs) ? tsMs : 0,
         hd: width >= MIN_PREFERRED_HD_WIDTH || height >= 720,
+        forcedRelevance: computeRelevanceScore(`${r.title || ''} ${tagText}`, query),
         source: `${r.source || 'Openverse'} HD`,
       };
     });
@@ -243,12 +309,12 @@ export async function searchImages(
   const collected = [];
 
   if (useNetwork) {
-    const fetchTarget = Math.max(6, targetCount * 2);
+    const fetchTarget = Math.max(8, targetCount * 2);
     const wikiPage = 1 + Math.floor(pageOffset / 3);
-    const commonsOffset = pageOffset * 6;
+    const commonsOffset = pageOffset * 8;
     const settled = await Promise.allSettled([
       searchWikimediaImages(cleanQuery, fetchTarget, commonsOffset),
-      searchWikipediaImages(cleanQuery, fetchTarget),
+      searchWikipediaPageImages(cleanQuery, fetchTarget),
       searchOpenverseImages(cleanQuery, fetchTarget, wikiPage),
     ]);
     for (const res of settled) {
@@ -258,16 +324,21 @@ export async function searchImages(
     }
   }
 
-  // Score by: exact subject relevance -> HD -> newest timestamp -> resolution
+  // Strictly score subject relevance -> never mix in unrelated random images
   const scored = collected.map((img) => ({
     ...img,
-    relevance: computeRelevanceScore(img.title, cleanQuery),
+    relevance:
+      typeof img.forcedRelevance === 'number'
+        ? img.forcedRelevance
+        : computeRelevanceScore(`${img.title} ${img.url}`, cleanQuery),
   }));
 
-  scored.sort((a, b) => {
-    const relDiff = (b.relevance >= 0.5 ? 1 : 0) - (a.relevance >= 0.5 ? 1 : 0);
-    if (relDiff !== 0) return relDiff;
-    if (Math.abs(b.relevance - a.relevance) > 0.25) return b.relevance - a.relevance;
+  const tokens = getQueryTokens(cleanQuery);
+  const minRelevance = tokens.length >= 2 ? 0.5 : 0.4;
+  const relevantOnly = scored.filter((img) => img.relevance >= minRelevance);
+
+  relevantOnly.sort((a, b) => {
+    if (Math.abs(b.relevance - a.relevance) > 0.2) return b.relevance - a.relevance;
 
     const hdDiff = Number(Boolean(b.hd)) - Number(Boolean(a.hd));
     if (hdDiff !== 0) return hdDiff;
@@ -280,11 +351,8 @@ export async function searchImages(
     return areaB - areaA;
   });
 
-  // Prefer relevant HD results that haven't been shown yet
-  const relevantPool = scored.filter((img) => img.relevance >= 0.45);
-  const basePool = relevantPool.length >= targetCount ? relevantPool : scored;
-  const hdOnly = basePool.filter((img) => img.hd);
-  const pool = hdOnly.length >= targetCount ? hdOnly : basePool;
+  const hdOnly = relevantOnly.filter((img) => img.hd);
+  const pool = hdOnly.length >= targetCount ? hdOnly : relevantOnly;
 
   const seen = new Set();
   const unique = [];

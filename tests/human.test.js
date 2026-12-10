@@ -373,4 +373,17 @@ test('extractRequestedCount and BrainAdapter honor requested count and default t
   // 5. No number in suggestion -> default 1
   const singleSuggest = extractRequestedCount('suggest me best horror movie', 1);
   assert.equal(singleSuggest.count, 1);
+
+  // 6. "give me 10 more" and "10 more" after an image stay on fetch_image with same topic & count=10
+  const ctx = { topic: 'sadie sink', kind: 'image' };
+  const tenMorePlan = brain.heuristicPlan({ userMessage: 'give me 10 more', stateSnapshot, memories, topicContext: ctx });
+  assert.equal(tenMorePlan.actions[0]?.type, 'fetch_image');
+  assert.equal(tenMorePlan.actions[0]?.query.toLowerCase(), 'sadie sink');
+  assert.equal(tenMorePlan.actions[0]?.count, 10);
+  assert.equal(tenMorePlan.actions[0]?.isMore, true);
+
+  const bareTenMore = brain.heuristicPlan({ userMessage: '10 more', stateSnapshot, memories, topicContext: ctx });
+  assert.equal(bareTenMore.actions[0]?.type, 'fetch_image');
+  assert.equal(bareTenMore.actions[0]?.query.toLowerCase(), 'sadie sink');
+  assert.equal(bareTenMore.actions[0]?.count, 10);
 });

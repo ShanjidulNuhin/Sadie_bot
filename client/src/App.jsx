@@ -3,6 +3,8 @@ import {
   Activity,
   Brain,
   Check,
+  ChevronLeft,
+  ChevronRight,
   Clock,
   Copy,
   Cpu,
@@ -80,7 +82,8 @@ export default function App() {
   const [copiedNoteId, setCopiedNoteId] = useState(null);
   const [showNewNote, setShowNewNote] = useState(false);
   const [newNoteForm, setNewNoteForm] = useState({ title: '', body: '' });
-  const [lightboxImage, setLightboxImage] = useState(null);
+  const [lightbox, setLightbox] = useState(null); // { images: [...], index: number } | null
+  const touchStartXRef = useRef(null);
 
   const [brainForm, setBrainForm] = useState({
     provider: 'heuristic',
@@ -141,10 +144,62 @@ export default function App() {
     return () => ws.close();
   }, []);
 
-  // Load available browser TTS voices + Esc listener for big-screen image lightbox
+  const openLightboxFromMessage = (msgImages, clickedIdx) => {
+    if (!Array.isArray(msgImages) || msgImages.length === 0) return;
+    if (msgImages.length > 1) {
+      setLightbox({ images: msgImages, index: clickedIdx });
+      return;
+    }
+    const allChatImages = (snapshot?.chat || []).flatMap((m) => (Array.isArray(m.images) ? m.images : []));
+    if (allChatImages.length > 1) {
+      const target = msgImages[clickedIdx];
+      const foundIdx = allChatImages.findIndex((i) => i.url === target.url && i.title === target.title);
+      setLightbox({ images: allChatImages, index: foundIdx >= 0 ? foundIdx : 0 });
+    } else {
+      setLightbox({ images: msgImages, index: clickedIdx });
+    }
+  };
+
+  const openLightboxFromBrowser = (img) => {
+    const browserImgs = (snapshot?.browser?.pageData?.searchResults || [])
+      .filter((r) => r.imageUrl)
+      .map((r) => ({
+        url: r.fullImageUrl || r.imageUrl,
+        thumbUrl: r.imageUrl,
+        title: r.title,
+        source: r.source,
+        width: r.width,
+        height: r.height,
+        hd: r.hd,
+      }));
+    if (browserImgs.length > 0) {
+      const idx = browserImgs.findIndex((b) => b.url === img.url);
+      setLightbox({ images: browserImgs, index: idx >= 0 ? idx : 0 });
+    } else {
+      setLightbox({ images: [img], index: 0 });
+    }
+  };
+
+  const prevLightboxImage = () => {
+    setLightbox((prev) => {
+      if (!prev || prev.images.length <= 1) return prev;
+      return { ...prev, index: (prev.index - 1 + prev.images.length) % prev.images.length };
+    });
+  };
+
+  const nextLightboxImage = () => {
+    setLightbox((prev) => {
+      if (!prev || prev.images.length <= 1) return prev;
+      return { ...prev, index: (prev.index + 1) % prev.images.length };
+    });
+  };
+
+  // Load available browser TTS voices + Esc/Arrow keys listener for big-screen image lightbox
   useEffect(() => {
     const onKeyDown = (e) => {
-      if (e.key === 'Escape') setLightboxImage(null);
+      if (e.key === 'Escape') setLightbox(null);
+      else if (e.key === 'ArrowLeft') prevLightboxImage();
+      else if (e.key === 'ArrowRight') nextLightboxImage();
     };
     window.addEventListener('keydown', onKeyDown);
 
@@ -562,7 +617,7 @@ export default function App() {
               browser={snapshot?.browser}
               activity={human?.activity}
               onDirectClick={handleBrowserDirectClick}
-              onImageClick={(img) => setLightboxImage(img)}
+              onImageClick={openLightboxFromBrowser}
             />
           </div>
 
@@ -632,7 +687,7 @@ export default function App() {
                               key={`${m.id}-img-${idx}`}
                               type="button"
                               className="chat-image-btn"
-                              onClick={() => setLightboxImage(img)}
+                              onClick={() => openLightboxFromMessage(m.images, idx)}
                               title="Click to view in big screen"
                             >
                               <img
@@ -996,41 +1051,87 @@ export default function App() {
         </div>
       </div>
 
-      {/* Big Screen Image Lightbox Modal */}
-      {lightboxImage && (
-        <div className="lightbox-overlay" onClick={() => setLightboxImage(null)}>
-          <div className="lightbox-content" onClick={(e) => e.stopPropagation()}>
-            <div className="lightbox-header">
-              <div>
-                <strong>{lightboxImage.title || 'Image Preview'}</strong>
-                {lightboxImage.width > 0 && lightboxImage.height > 0 && (
-                  <span style={{ marginLeft: 8, fontSize: 11, color: '#22d3ee', fontWeight: 700 }}>
-                    {lightboxImage.width}×{lightboxImage.height} {lightboxImage.hd ? 'HD' : ''}
-                  </span>
-                )}
-                {lightboxImage.source && (
-                  <span style={{ marginLeft: 8, fontSize: 12, color: '#94a3b8' }}>
-                    · {lightboxImage.source}
-                  </span>
-                )}
+      {/* Big Screen Image Lightbox Modal with Transparent Side Arrows & Arrow Key Swiping */}
+      {lightbox && lightbox.images[lightbox.index] && (() => {
+        const activeImg = lightbox.images[lightbox.index];
+        const total = lightbox.images.length;
+        return (
+          <div className="lightbox-overlay" onClick={() => setLightbox(null)}>
+            <div className="lightbox-content" onClick={(e) => e.stopPropagation()}>
+              <div className="lightbox-header">
+                <div>
+                  <strong>{activeImg.title || 'Image Preview'}</strong>
+                  {total > 1 && (
+                    <span style={{ marginLeft: 8, fontSize: 11, color: '#cbd5e1', fontWeight: 600 }}>
+                      ({lightbox.index + 1} / {total})
+                    </span>
+                  )}
+                  {activeImg.width > 0 && activeImg.height > 0 && (
+                    <span style={{ marginLeft: 8, fontSize: 11, color: '#22d3ee', fontWeight: 700 }}>
+                      {activeImg.width}×{activeImg.height} {activeImg.hd ? 'HD' : ''}
+                    </span>
+                  )}
+                  {activeImg.source && (
+                    <span style={{ marginLeft: 8, fontSize: 12, color: '#94a3b8' }}>
+                      · {activeImg.source}
+                    </span>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  className="pill-btn"
+                  onClick={() => setLightbox(null)}
+                  aria-label="Close big screen image"
+                >
+                  <X size={15} /> Close
+                </button>
               </div>
-              <button
-                type="button"
-                className="pill-btn"
-                onClick={() => setLightboxImage(null)}
-                aria-label="Close big screen image"
+
+              <div
+                className="lightbox-stage"
+                onTouchStart={(e) => {
+                  touchStartXRef.current = e.touches?.[0]?.clientX ?? null;
+                }}
+                onTouchEnd={(e) => {
+                  const startX = touchStartXRef.current;
+                  const endX = e.changedTouches?.[0]?.clientX;
+                  touchStartXRef.current = null;
+                  if (startX == null || endX == null) return;
+                  const diff = endX - startX;
+                  if (diff > 40) prevLightboxImage();
+                  else if (diff < -40) nextLightboxImage();
+                }}
               >
-                <X size={15} /> Close
-              </button>
+                <button
+                  type="button"
+                  className={`lightbox-arrow left ${total <= 1 ? 'single' : ''}`}
+                  onClick={prevLightboxImage}
+                  aria-label="Previous photo"
+                  title="Previous photo (Left Arrow)"
+                >
+                  <ChevronLeft size={38} strokeWidth={2.2} />
+                </button>
+
+                <img
+                  src={activeImg.url || activeImg.thumbUrl}
+                  alt={activeImg.title || 'Full view'}
+                  className="lightbox-img"
+                />
+
+                <button
+                  type="button"
+                  className={`lightbox-arrow right ${total <= 1 ? 'single' : ''}`}
+                  onClick={nextLightboxImage}
+                  aria-label="Next photo"
+                  title="Next photo (Right Arrow)"
+                >
+                  <ChevronRight size={38} strokeWidth={2.2} />
+                </button>
+              </div>
             </div>
-            <img
-              src={lightboxImage.url || lightboxImage.thumbUrl}
-              alt={lightboxImage.title || 'Full view'}
-              className="lightbox-img"
-            />
           </div>
-        </div>
-      )}
+        );
+      })()}
     </div>
   );
 }
