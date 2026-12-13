@@ -492,43 +492,83 @@ export class VirtualBrowser {
     }));
   }
 
-  setGoogleSearchResults(query) {
+  setGoogleSearchResults(query, result = null) {
     const q = String(query || '').trim();
     const encoded = encodeURIComponent(q);
-    const googleUrl = `https://www.google.com/search?q=${encoded}`;
+    const googleUrl = result?.googleUrl || `https://www.google.com/search?q=${encoded}`;
     this.searchQuery = q;
+    const extraSources = Array.isArray(result?.sources)
+      ? result.sources.filter((s) => s?.url && s.url !== googleUrl)
+      : [];
     this.portalLinks = [
       { name: 'Google Web Search', url: googleUrl },
+      ...extraSources,
       ...buildResearchPortalLinks(q),
     ];
-    this.researchStatus = `Google Search for "${q}"`;
+    this.researchStatus = result?.found
+      ? `Google & Multi-Site Answer (${result.source || 'Web'}) for "${q}"`
+      : `Google Search for "${q}"`;
+
+    const primaryParagraphs = [];
+    if (result?.summary) primaryParagraphs.push(result.summary);
+    if (result?.items?.length > 0) {
+      primaryParagraphs.push(
+        result.items.map((it, idx) => `${idx + 1}. ${it}`).join('\n')
+      );
+    }
+    if (primaryParagraphs.length === 0) {
+      primaryParagraphs.push(
+        `Query searched on Google: "${q}".`,
+        `Direct Google link: ${googleUrl}`
+      );
+    }
+
+    const websiteCards = Array.isArray(result?.websites)
+      ? result.websites.map((site, idx) => ({
+          id: `site-${idx + 1}-${Date.now().toString(36)}`,
+          title: site.title || site.domain || q,
+          domain: site.domain || 'web',
+          source: site.domain || 'Website',
+          year: new Date().getFullYear(),
+          url: site.url,
+          scholarUrl: googleUrl,
+          summary: site.summary || `Extracted information from ${site.domain} for "${q}".`,
+          paragraphs:
+            Array.isArray(site.paragraphs) && site.paragraphs.length > 0
+              ? site.paragraphs
+              : [site.summary || `Direct source link: ${site.url}`],
+        }))
+      : [];
+
     this.searchResults = [
       {
         id: `google-${Date.now().toString(36)}`,
         title: `Google Search: "${q}"`,
         domain: 'google.com',
-        source: 'Google Search',
+        source: result?.found ? `Google · ${result.source || 'Web'}` : 'Google Search',
         year: new Date().getFullYear(),
         url: googleUrl,
         scholarUrl: `https://scholar.google.com/scholar?q=${encoded}`,
-        summary: `Direct Google web search results for "${q}". Click "Open Paper ↗" or the link inside to open Google in your browser.`,
-        paragraphs: [
-          `Query searched on Google: "${q}".`,
-          `Direct Google link: ${googleUrl}`,
-        ],
+        summary:
+          result?.summary ||
+          `Direct Google web search results for "${q}". Click "Open Paper ↗" or any source website below to view more.`,
+        paragraphs: primaryParagraphs,
       },
-      {
-        id: `wiki-${Date.now().toString(36)}`,
-        title: `Wikipedia / Encyclopedia Overview: ${q}`,
-        domain: 'en.wikipedia.org',
-        source: 'Wikipedia Search',
-        url: `https://en.wikipedia.org/w/index.php?search=${encoded}`,
-        scholarUrl: `https://scholar.google.com/scholar?q=${encoded}`,
-        summary: `General reference overview and background articles related to "${q}".`,
-        paragraphs: [
-          `Reference search for "${q}" on Wikipedia and Google.`,
-        ],
-      },
+      ...websiteCards,
+      ...(websiteCards.length === 0
+        ? [
+            {
+              id: `wiki-${Date.now().toString(36)}`,
+              title: `Wikipedia / Encyclopedia Overview: ${q}`,
+              domain: 'en.wikipedia.org',
+              source: 'Wikipedia Search',
+              url: `https://en.wikipedia.org/w/index.php?search=${encoded}`,
+              scholarUrl: `https://scholar.google.com/scholar?q=${encoded}`,
+              summary: `General reference overview and background articles related to "${q}".`,
+              paragraphs: [`Reference search for "${q}" on Wikipedia and Google.`],
+            },
+          ]
+        : []),
     ];
   }
 
@@ -574,6 +614,22 @@ export class VirtualBrowser {
       );
     }
 
+    const websiteCards = Array.isArray(result.websites)
+      ? result.websites.map((site, idx) => ({
+          id: `kwsite-${idx + 1}-${Date.now().toString(36)}`,
+          title: site.title || site.domain || q,
+          domain: site.domain || 'Website',
+          source: site.domain || 'Website',
+          url: site.url,
+          scholarUrl: result.googleUrl,
+          summary: site.summary || `Information from ${site.domain}`,
+          paragraphs:
+            Array.isArray(site.paragraphs) && site.paragraphs.length > 0
+              ? site.paragraphs
+              : [site.summary || `Source URL: ${site.url}`],
+        }))
+      : [];
+
     this.searchResults = [
       {
         id: `know-${Date.now().toString(36)}`,
@@ -585,6 +641,7 @@ export class VirtualBrowser {
         summary: result.summary || `Information for "${q}"`,
         paragraphs: paragraphs.length > 0 ? paragraphs : [`Lookup for "${q}"`],
       },
+      ...websiteCards,
     ];
   }
 

@@ -16,7 +16,13 @@ import {
 import { createZipBuffer, decodeDataImageUri, fetchImageBuffer } from '../server/engine/imageDownload.js';
 import { createServerApp } from '../server/index.js';
 import { extractNumberValue, normalizeUserIntentText } from '../server/engine/languageService.js';
-import { extractRequestedCount, formatToTwoLines, parseKnowledgeQuery } from '../server/engine/knowledgeService.js';
+import {
+  extractRelevantAnswerFromHtml,
+  extractRequestedCount,
+  formatToTwoLines,
+  parseGoogleSearchHtml,
+  parseKnowledgeQuery,
+} from '../server/engine/knowledgeService.js';
 import { searchImages } from '../server/engine/imageService.js';
 import { BrainAdapter } from '../server/engine/brainAdapter.js';
 
@@ -603,4 +609,54 @@ test('Spell-mistake tolerance & multilingual understanding work seamlessly acros
     if (prevOffline === undefined) delete process.env.VIEWLIKE_OFFLINE;
     else process.env.VIEWLIKE_OFFLINE = prevOffline;
   }
+});
+
+test('Google.com SERP parsing & multi-website answer extraction + expanded factual routing', async () => {
+  const sampleGoogleHtml = `
+    <html><body>
+      <div class="g">
+        <a href="/url?q=https%3A%2F%2Fspace.example.org%2Fblack-holes&sa=U">Black Holes Explained - Space Example</a>
+        <span>A black hole is a region of spacetime where gravity is so strong that nothing can escape from it.</span>
+      </div>
+      <div class="g">
+        <a href="/url?q=https%3A%2F%2Fsupport.google.com%2Fhelp">Google Help</a>
+      </div>
+    </body></html>
+  `;
+  const serp = parseGoogleSearchHtml(sampleGoogleHtml);
+  assert.equal(serp.gated, false);
+  assert.equal(serp.results.length, 1);
+  assert.equal(serp.results[0].url, 'https://space.example.org/black-holes');
+  assert.equal(serp.results[0].domain, 'space.example.org');
+
+  const captchaSerp = parseGoogleSearchHtml('<html><body>Our systems detected unusual traffic /sorry/index g-recaptcha</body></html>');
+  assert.equal(captchaSerp.gated, true);
+  assert.equal(captchaSerp.results.length, 0);
+
+  const sampleSiteHtml = `
+    <html>
+      <head><title>Why is the sky blue? | Science</title></head>
+      <body>
+        <nav>Home Menu About Contact</nav>
+        <p>Welcome to our science website where you can read lots of articles every day.</p>
+        <p>The sky looks blue because molecules in Earth's atmosphere scatter short-wavelength blue sunlight much more strongly than red light, a process called Rayleigh scattering.</p>
+        <footer>Copyright 2026</footer>
+      </body>
+    </html>
+  `;
+  const extracted = extractRelevantAnswerFromHtml(sampleSiteHtml, 'why is the sky blue');
+  assert.ok(extracted.bestAnswer.toLowerCase().includes('rayleigh scattering'));
+
+  const brain = new BrainAdapter();
+  const stateSnapshot = new HumanStateEngine().getSnapshot();
+  const memories = { episodic: [], semantic: [] };
+
+  const whyPlan = brain.heuristicPlan({ userMessage: 'why is the sky blue?', stateSnapshot, memories });
+  assert.equal(whyPlan.actions[0]?.type, 'lookup_knowledge');
+
+  const explainPlan = brain.heuristicPlan({ userMessage: 'explain photosynthesis', stateSnapshot, memories });
+  assert.equal(explainPlan.actions[0]?.type, 'lookup_knowledge');
+
+  const howToPlan = brain.heuristicPlan({ userMessage: 'how does a battery work?', stateSnapshot, memories });
+  assert.equal(howToPlan.actions[0]?.type, 'lookup_knowledge');
 });

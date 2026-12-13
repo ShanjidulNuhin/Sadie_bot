@@ -419,15 +419,21 @@ Respond ONLY with valid JSON matching:
         text.replace(/[?.!]+$/, '').trim()
       );
 
-    const isPersonalQuestion = /\b(about your|about you|your day|you up to|your favorite|do you like|with you|how are u)\b/i.test(
+    const isPersonalQuestion = /\b(about your|about you|your day|you up to|your favorite|your feelings|do you like|do you think|your take|with you|how are u|are you okay)\b/i.test(
       lower
     );
+    const isQuestionSentence =
+      /\?$/.test(text) &&
+      !/\b(you|your|yourself|hi|hello|hey|what'?s\s+up|sup|morning|afternoon|evening)\b/i.test(lower) &&
+      !/^(?:why|what)\s+(?:not|really)\b/i.test(lower);
+
     const isFactualRequest =
       isFollowUpMoreInfo ||
       (!isPersonalQuestion &&
-        /\b(weather|temperature|forecast|humidity|raining|give\s*\/?\s*tell\s+me|give\s+me|tell\s+me|show\s+me|suggest\s+(?:me\s+)?|recommend\s+(?:me\s+)?|top\s+\d{1,2}|best\s+\d{1,2}|list\s+of|movie\s+list|film\s+list|filmography|movies\s+(?:of|by|with|starring)|films\s+(?:of|by|with)|songs\s+(?:of|by)|albums\s+(?:of|by)|books\s+(?:of|by)|discography|bibliography|biography\s+of|facts\s+about|history\s+of|who\s+is|who\s+was|who\s+won|where\s+is|when\s+is|when\s+was|when\s+did|how\s+many|how\s+much|how\s+tall|how\s+far|how\s+old|what\s+is\s+(?:the\s+)?(?!your\s+name)|what\s+are|what'?s\s+the|population\s+of|capital\s+of|price\s+of)\b/i.test(
-          lower
-        ));
+        (isQuestionSentence ||
+          /\b(weather|temperature|forecast|humidity|raining|give\s*\/?\s*tell\s+me|give\s+me|tell\s+me(?:\s+about)?|show\s+me|suggest\s+(?:me\s+)?|recommend\s+(?:me\s+)?|top\s+\d{1,2}|best\s+\d{1,2}|list\s+of|movie\s+list|film\s+list|filmography|movies\s+(?:of|by|with|starring)|films\s+(?:of|by|with)|songs\s+(?:of|by)|albums\s+(?:of|by)|books\s+(?:of|by)|discography|bibliography|biography\s+of|facts\s+about|history\s+of|explain|define|meaning\s+of|difference\s+between|benefits\s+of|causes\s+of|symptoms\s+of|effects\s+of|uses\s+of|advantages\s+of|steps\s+to|recipe\s+(?:for|of)|who\s+is|who\s+was|who\s+won|where\s+is|when\s+is|when\s+was|when\s+did|why\s+is|why\s+are|why\s+do|why\s+does|why\s+did|how\s+to|how\s+do|how\s+does|how\s+did|how\s+can|how\s+is|how\s+are|how\s+many|how\s+much|how\s+tall|how\s+far|how\s+old|how\s+long|what\s+is\s+(?:the\s+)?(?!your\s+name)|what\s+are|what\s+does|what'?s\s+the|population\s+of|capital\s+of|price\s+of|cost\s+of|latest\s+news|news\s+about|winner\s+of)\b/i.test(
+            lower
+          )));
 
     if (isFactualRequest) {
       const { count } = extractRequestedCount(text, 1);

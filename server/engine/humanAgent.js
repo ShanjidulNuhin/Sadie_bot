@@ -670,7 +670,9 @@ export class HumanAgent extends EventEmitter {
 
   async actGoogleSearch(query) {
     this.dockFrontImagesToLeft();
-    this.addThought(`Opening browser to search Google for "${query}".`, 'action');
+    const parsed = parseKnowledgeQuery(query);
+    const requestedCount = Math.max(1, Math.min(25, parsed.count || 1));
+    this.addThought(`Searching Google.com and extracting live answers from websites for "${query}".`, 'action');
     await this.humanMoveAndClick('tab:tab-1');
     if (this.browser.getActiveTab().url.startsWith('browser://article/')) {
       await this.humanMoveAndClick('backToSearch');
@@ -680,21 +682,40 @@ export class HumanAgent extends EventEmitter {
     await sleep(180 + Math.random() * 140);
     await this.humanMoveAndClick('searchBtn');
 
-    this.browser.setGoogleSearchResults(query);
+    const result = await lookupKnowledge(query, { count: requestedCount });
+    this.browser.setGoogleSearchResults(query, result);
     this.emit('browser', this.browser.getSnapshot());
     this.state.activity = 'reading';
     this.broadcastState();
-    await sleep(500);
+    await sleep(380);
 
     const first = this.browser.searchResults[0];
     if (first) {
       await this.humanMoveAndClick(`result:${first.id}`);
     }
-    const googleReply = await localizeReplyText(
-      `I searched Google for "${query}". You can click "Open Paper Site ↗" or "Google Web Search ↗" in the browser viewport to open it directly on Google!`,
-      this.lastUserLanguage
-    );
-    this.addChatMessage('human', googleReply);
+
+    if (result.found) {
+      const parts = [];
+      if (result.summary) parts.push(result.summary);
+      if (result.items?.length > 0) {
+        const heading = result.sectionTitle
+          ? `${result.subject} — ${result.sectionTitle}:`
+          : `${result.subject || query}:`;
+        parts.push(`${heading}\n${result.items.map((item, i) => `${i + 1}. ${item}`).join('\n')}`);
+      }
+      const googleReply = await localizeReplyText(
+        parts.join('\n\n') || `Found results on Google for "${query}".`,
+        this.lastUserLanguage
+      );
+      this.addChatMessage('human', googleReply);
+      this.state.applyEvent('discovery', 0.7);
+    } else {
+      const googleReply = await localizeReplyText(
+        `I searched Google for "${query}". You can click "Open Paper Site ↗" or "Google Web Search ↗" in the browser viewport to open it directly on Google!`,
+        this.lastUserLanguage
+      );
+      this.addChatMessage('human', googleReply);
+    }
     this.broadcastState();
   }
 

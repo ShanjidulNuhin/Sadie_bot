@@ -449,33 +449,253 @@ async function queryDuckDuckGo(query, count = 1) {
   };
 }
 
+function isSkippedSearchDomain(urlStr) {
+  try {
+    const host = new URL(urlStr).hostname.toLowerCase();
+    return (
+      host.includes('google.') ||
+      host.includes('gstatic.') ||
+      host.includes('googleapis.') ||
+      host.includes('youtube.com/accounts') ||
+      host.includes('duckduckgo.com') ||
+      host.includes('doubleclick.net')
+    );
+  } catch {
+    return true;
+  }
+}
+
+function getDomainName(urlStr) {
+  try {
+    return new URL(urlStr).hostname.replace(/^www\./i, '');
+  } catch {
+    return 'web';
+  }
+}
+
+export function parseGoogleSearchHtml(html) {
+  const raw = String(html || '');
+  // Respect anti-bot / CAPTCHA gates without bypassing
+  if (/sorry\/index|g-recaptcha|captcha|unusual traffic/i.test(raw)) {
+    return { gated: true, results: [] };
+  }
+
+  const results = [];
+  const seenUrls = new Set();
+
+  // Extract /url?q=... or direct external href links (supporting both encoded and raw ://)
+  const linkRegex = /<a[^>]+href=["'](?:\/url\?q=|)(https?(?::\/\/|%3A%2F%2F)[^"'&]+)[^"']*["'][^>]*>([\s\S]*?)<\/a>/gi;
+  let match;
+  while ((match = linkRegex.exec(raw)) !== null) {
+    let targetUrl = match[1];
+    try {
+      targetUrl = decodeURIComponent(targetUrl);
+    } catch {
+      // keep raw
+    }
+    if (!/^https?:\/\//i.test(targetUrl) || isSkippedSearchDomain(targetUrl) || seenUrls.has(targetUrl)) {
+      continue;
+    }
+
+    const anchorInner = stripHtmlTags(match[2]);
+    if (!anchorInner || anchorInner.length < 4 || /^(cached|similar|translate this page)$/i.test(anchorInner)) {
+      continue;
+    }
+
+    // Grab surrounding snippet window after the closing anchor tag
+    const afterWindow = raw.slice(match.index + match[0].length, match.index + match[0].length + 700);
+    const snippetText = stripHtmlTags(
+      afterWindow
+        .replace(/<a[\s\S]*$/i, '')
+        .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+    );
+
+    seenUrls.add(targetUrl);
+    results.push({
+      title: anchorInner.replace(/\s+https?:\/\/\S+$/i, '').trim(),
+      url: targetUrl,
+      domain: getDomainName(targetUrl),
+      snippet: formatToTwoLines(snippetText, 2),
+      source: 'Google Search',
+    });
+
+    if (results.length >= 6) break;
+  }
+
+  return { gated: false, results };
+}
+
+export function extractRelevantAnswerFromHtml(html, query = '', maxParagraphs = 4) {
+  const raw = String(html || '');
+  const titleMatch = raw.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+  const title = titleMatch ? stripHtmlTags(titleMatch[1]) : '';
+
+  const metaDescMatch =
+    raw.match(/<meta[^>]+name=["']description["'][^>]+content=["']([\s\S]*?)["'][^>]*>/i) ||
+    raw.match(/<meta[^>]+content=["']([\s\S]*?)["'][^>]+name=["']description["'][^>]*>/i) ||
+    raw.match(/<meta[^>]+property=["']og:description["'][^>]+content=["']([\s\S]*?)["'][^>]*>/i);
+  const metaDesc = metaDescMatch ? stripHtmlTags(metaDescMatch[1]) : '';
+
+  // Strip navigation, headers, footers, scripts, and styles before extracting body text
+  const bodyOnly = raw
+    .replace(/<(script|style|noscript|svg|nav|header|footer|aside|form)[\s\S]*?<\/\1>/gi, ' ');
+
+  const candidates = [];
+  const pRegex = /<(?:p|article|section)[^>]*>([\s\S]*?)<\/(?:p|article|section)>/gi;
+  let pm;
+  while ((pm = pRegex.exec(bodyOnly)) !== null) {
+    const clean = stripHtmlTags(pm[1]);
+    if (
+      clean.length >= 45 &&
+      clean.length <= 1000 &&
+      !/^(cookie|privacy|terms|copyright|subscribe|sign in|log in|all rights reserved)/i.test(clean)
+    ) {
+      candidates.push(clean);
+    }
+    if (candidates.length >= 25) break;
+  }
+
+  const listItems = [];
+  const liRegex = /<li[^>]*>([\s\S]*?)<\/li>/gi;
+  let lm;
+  while ((lm = liRegex.exec(bodyOnly)) !== null) {
+    const clean = stripHtmlTags(lm[1]);
+    if (clean.length >= 10 && clean.length <= 220 && !/^(home|about|contact|menu|login|privacy|terms)$/i.test(clean)) {
+      listItems.push(clean);
+    }
+    if (listItems.length >= 20) break;
+  }
+
+  const queryTokens = String(query || '')
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter(
+      (t) =>
+        t.length > 2 &&
+        !/^(the|and|for|with|what|who|where|when|why|how|tell|give|show|search|google|find|about|from|into|today|are|was|were|does|did|can)$/.test(t)
+    );
+
+  const scoredParagraphs = candidates.map((p, idx) => {
+    const low = p.toLowerCase();
+    let score = idx < 4 ? 0.5 : 0;
+    for (const tok of queryTokens) {
+      if (low.includes(tok)) score += 2;
+    }
+    if (queryTokens.length >= 2 && low.includes(queryTokens.join(' '))) score += 3;
+    if (/\b(why|because|cause|means|defined as|used for|consists of|is a|are a|\d{4}|\d+%|\$\d+)\b/i.test(low)) {
+      score += 1;
+    }
+    return { text: p, score };
+  });
+
+  scoredParagraphs.sort((a, b) => b.score - a.score);
+  const topParagraphs = scoredParagraphs.slice(0, maxParagraphs).map((s) => s.text);
+  const bestAnswer = formatToTwoLines(
+    topParagraphs[0] || metaDesc || '',
+    2
+  );
+
+  return {
+    title,
+    metaDesc,
+    bestAnswer,
+    paragraphs: topParagraphs.length > 0 ? topParagraphs : metaDesc ? [metaDesc] : [],
+    listItems: [...new Set(listItems)],
+  };
+}
+
+async function fetchWebsiteContent(url, query, timeoutMs = 4200) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const resp = await fetch(url, {
+      signal: controller.signal,
+      headers: {
+        'User-Agent': 'Mozilla/5.0 (compatible; ViewLikeHumanAssistant/1.0)',
+        Accept: 'text/html,application/xhtml+xml;q=0.9,*/*;q=0.5',
+      },
+    });
+    if (!resp.ok) return null;
+    const contentType = String(resp.headers.get('content-type') || '').toLowerCase();
+    if (contentType && !contentType.includes('text/html') && !contentType.includes('xhtml')) {
+      return null;
+    }
+    const html = await resp.text();
+    const extracted = extractRelevantAnswerFromHtml(html, query);
+    if (!extracted.bestAnswer && extracted.paragraphs.length === 0) return null;
+    return {
+      url,
+      domain: getDomainName(url),
+      title: extracted.title || getDomainName(url),
+      summary: extracted.bestAnswer,
+      paragraphs: extracted.paragraphs,
+      listItems: extracted.listItems,
+    };
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function queryGoogleWeb(query, maxResults = 6) {
+  const url = `https://www.google.com/search?q=${encodeURIComponent(query)}&hl=en&gbv=1&num=${maxResults}`;
+  const html = await fetchTextWithTimeout(url, 4500);
+  const parsed = parseGoogleSearchHtml(html);
+  if (parsed.gated || parsed.results.length === 0) return [];
+  return parsed.results;
+}
+
 async function queryWebSnippets(query, count = 1) {
   const url = `https://html.duckduckgo.com/html/?q=${encodeURIComponent(query)}`;
   const html = await fetchTextWithTimeout(url);
   const titles = [];
   const snippets = [];
+  const websites = [];
+  const seenUrls = new Set();
 
-  const titleRegex = /class="result__a"[^>]*>([\s\S]*?)<\/a>/gi;
-  let tm;
-  while ((tm = titleRegex.exec(html)) !== null) {
-    const clean = stripHtmlTags(tm[1]);
-    if (clean && clean.length > 3) titles.push(clean);
-    if (titles.length >= Math.max(count, 5)) break;
+  const anchorRegex = /<a[^>]*class="result__a"[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/gi;
+  let am;
+  while ((am = anchorRegex.exec(html)) !== null) {
+    let href = am[1];
+    const uddgMatch = href.match(/[?&]uddg=([^&]+)/);
+    if (uddgMatch) {
+      try {
+        href = decodeURIComponent(uddgMatch[1]);
+      } catch {
+        // keep href
+      }
+    } else if (href.startsWith('//')) {
+      href = `https:${href}`;
+    }
+    const cleanTitle = stripHtmlTags(am[2]);
+    if (cleanTitle && cleanTitle.length > 3) titles.push(cleanTitle);
+
+    const after = html.slice(am.index + am[0].length, am.index + am[0].length + 500);
+    const snipMatch = after.match(/class="result__snippet"[^>]*>([\s\S]*?)<\/a>/i);
+    const cleanSnip = snipMatch ? stripHtmlTags(snipMatch[1]) : '';
+    if (cleanSnip && cleanSnip.length > 20) snippets.push(cleanSnip);
+
+    if (/^https?:\/\//i.test(href) && !isSkippedSearchDomain(href) && !seenUrls.has(href)) {
+      seenUrls.add(href);
+      websites.push({
+        title: cleanTitle || getDomainName(href),
+        url: href,
+        domain: getDomainName(href),
+        snippet: formatToTwoLines(cleanSnip, 2),
+        source: getDomainName(href),
+      });
+    }
+    if (websites.length >= Math.max(count, 6)) break;
   }
 
-  const snippetRegex = /class="result__snippet"[^>]*>([\s\S]*?)<\/a>/gi;
-  let m;
-  while ((m = snippetRegex.exec(html)) !== null) {
-    const clean = stripHtmlTags(m[1]);
-    if (clean && clean.length > 20) snippets.push(clean);
-    if (snippets.length >= Math.max(count, 5)) break;
-  }
-  if (snippets.length === 0 && titles.length === 0) return null;
+  if (snippets.length === 0 && titles.length === 0 && websites.length === 0) return null;
   return {
     source: 'Web Search Snippets',
     url,
     summary: formatToTwoLines(snippets.slice(0, 2).join(' '), 2),
     items: titles.slice(0, count),
+    websites,
   };
 }
 
@@ -498,6 +718,7 @@ export async function lookupKnowledge(rawQuery, { count: countOverride, useNetwo
         url: googleUrl,
         googleUrl,
         sources: [{ name: 'Google Weather', url: googleUrl }],
+        websites: [],
         summary: `Offline mode — open Google Weather for ${subject} in the browser.`,
         sectionTitle: '',
         items: [],
@@ -508,63 +729,108 @@ export async function lookupKnowledge(rawQuery, { count: countOverride, useNetwo
 
   if (useNetwork) {
     const settled = await Promise.allSettled([
+      queryGoogleWeb(normalizedQuery, 6),
       queryWikipedia(subject, aspect, count),
       queryDuckDuckGo(normalizedQuery, count),
       queryWebSnippets(normalizedQuery, count),
     ]);
 
-    const wiki = settled[0].status === 'fulfilled' ? settled[0].value : null;
-    const ddg = settled[1].status === 'fulfilled' ? settled[1].value : null;
-    const web = settled[2].status === 'fulfilled' ? settled[2].value : null;
+    const googleSites = settled[0].status === 'fulfilled' ? settled[0].value : [];
+    const wiki = settled[1].status === 'fulfilled' ? settled[1].value : null;
+    const ddg = settled[2].status === 'fulfilled' ? settled[2].value : null;
+    const web = settled[3].status === 'fulfilled' ? settled[3].value : null;
+
+    // Combine candidate websites discovered from Google.com first, then Web snippets
+    const candidateSites = [];
+    const seenUrls = new Set();
+    for (const site of [...googleSites, ...(web?.websites || [])]) {
+      if (!site?.url || seenUrls.has(site.url)) continue;
+      seenUrls.add(site.url);
+      candidateSites.push(site);
+    }
+
+    // Directly fetch & read top 3 discovered websites for exact passages matching the user's question
+    const visitedResults = await Promise.allSettled(
+      candidateSites.slice(0, 3).map((site) => fetchWebsiteContent(site.url, normalizedQuery))
+    );
+    const visitedPages = [];
+    for (let i = 0; i < visitedResults.length; i += 1) {
+      const vr = visitedResults[i];
+      if (vr.status === 'fulfilled' && vr.value) {
+        visitedPages.push(vr.value);
+      }
+    }
+
+    const enrichedWebsites = candidateSites.slice(0, 6).map((site) => {
+      const visited = visitedPages.find((p) => p.url === site.url);
+      return {
+        title: visited?.title || site.title,
+        url: site.url,
+        domain: site.domain,
+        summary: visited?.summary || site.snippet || '',
+        paragraphs: visited?.paragraphs || (site.snippet ? [site.snippet] : []),
+      };
+    });
 
     const sources = [];
+    if (googleSites.length > 0) sources.push({ name: 'Google Search', url: googleUrl });
+    for (const vp of visitedPages) {
+      sources.push({ name: vp.domain, url: vp.url });
+    }
     if (wiki) sources.push({ name: wiki.source, url: wiki.url });
     if (ddg) sources.push({ name: ddg.source, url: ddg.url });
-    if (web) sources.push({ name: web.source, url: web.url });
+    if (web && sources.length === 0) sources.push({ name: web.source, url: web.url });
 
     // Merge list items if user requested multiple items or a specific list aspect
+    const visitedListItems = visitedPages.flatMap((p) => p.listItems || []);
     const mergedItems = [
       ...(wiki?.items || []),
       ...(ddg?.items || []),
-      ...(web?.items || []),
+      ...(visitedListItems.length > 0 ? visitedListItems : web?.items || []),
     ];
     const uniqueItems = [...new Set(mergedItems)].slice(0, count);
 
     if ((aspect !== 'summary' || count > 1) && uniqueItems.length > 0) {
+      const bestContextSummary =
+        visitedPages.find((p) => p.summary)?.summary || wiki?.summary || ddg?.summary || '';
       return {
         found: true,
         query: raw,
-        subject: wiki?.title || subject,
+        subject: wiki?.title || visitedPages[0]?.title || subject,
         aspect,
         count,
-        source: sources.map((s) => s.name).join(' & '),
-        url: wiki?.url || sources[0]?.url || googleUrl,
+        source: sources.map((s) => s.name).slice(0, 4).join(' & ') || 'Google & Web',
+        url: visitedPages[0]?.url || wiki?.url || sources[0]?.url || googleUrl,
         googleUrl,
         sources,
-        summary: wiki?.summary || '',
+        websites: enrichedWebsites,
+        summary: bestContextSummary,
         sectionTitle: wiki?.sectionTitle || (count > 1 ? `Top ${uniqueItems.length}` : ''),
         items: uniqueItems,
       };
     }
 
+    const visitedAnswer = visitedPages.find((p) => p.summary)?.summary || '';
     const bestSummary =
       ddg?.summary ||
+      visitedAnswer ||
       wiki?.summary ||
       web?.summary ||
       (ddg?.items?.[0] ? formatToTwoLines(ddg.items[0], 2) : '');
 
     if (bestSummary) {
-      const sourceNames = sources.map((s) => s.name).join(' & ');
+      const sourceNames = sources.map((s) => s.name).slice(0, 4).join(' & ') || 'Google & Web';
       return {
         found: true,
         query: raw,
-        subject: wiki?.title || ddg?.title || subject,
+        subject: visitedPages[0]?.title || wiki?.title || ddg?.title || subject,
         aspect,
         count,
         source: sourceNames,
-        url: sources[0]?.url || googleUrl,
+        url: visitedPages[0]?.url || sources[0]?.url || googleUrl,
         googleUrl,
         sources,
+        websites: enrichedWebsites,
         summary: `${bestSummary}\n(Collected from ${sourceNames})`,
         sectionTitle: '',
         items: [],
@@ -582,6 +848,7 @@ export async function lookupKnowledge(rawQuery, { count: countOverride, useNetwo
     url: googleUrl,
     googleUrl,
     sources: [{ name: 'Google Search', url: googleUrl }],
+    websites: [],
     summary: `I couldn't reach live websites right now, so I opened a Google Search for "${normalizedQuery}" in the browser.`,
     sectionTitle: '',
     items: [],
