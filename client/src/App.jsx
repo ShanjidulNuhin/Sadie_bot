@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   Activity,
+  BookOpen,
   Brain,
   Check,
   ChevronLeft,
@@ -35,6 +36,13 @@ const QUICK_TASKS = [
   'search latest AI news',
   "Hey, how's your day going?",
   'Add a task: Compare baseline accuracies',
+];
+
+const RESEARCH_QUICK_TASKS = [
+  'diabetic retinopathy',
+  'brain tumor MRI',
+  'RAG hallucination mitigation',
+  'federated learning privacy',
 ];
 
 const MALE_VOICE_RE = /\b(david|mark|guy|daniel|alex|fred|george|james|ryan|thomas|oliver|male)\b/i;
@@ -364,6 +372,17 @@ export default function App() {
   const createNewChat = async () => {
     lastSeenMsgIdRef.current = null;
     await fetch('/api/chats', { method: 'POST' });
+    setRightTab('chat');
+  };
+
+  const toggleResearchMode = async () => {
+    const nextEnabled = !snapshot?.researchMode;
+    isNearBottomRef.current = true;
+    await fetch('/api/chats/research-mode', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ enabled: nextEnabled }),
+    });
     setRightTab('chat');
   };
 
@@ -916,6 +935,26 @@ export default function App() {
 
             {rightTab === 'chat' && (
               <>
+                <div className="research-mode-bar">
+                  <button
+                    type="button"
+                    className={`research-mode-btn ${snapshot?.researchMode ? 'active' : ''}`}
+                    onClick={toggleResearchMode}
+                    title="Enable dedicated Research Mode to search Google Scholar & save paper notes + links"
+                  >
+                    <BookOpen size={13} />
+                    <span>Research Mode</span>
+                    <span className="research-mode-pill">
+                      {snapshot?.researchMode ? 'ON' : 'OFF'}
+                    </span>
+                  </button>
+                  {snapshot?.researchMode && (
+                    <span className="research-mode-hint">
+                      Google Scholar · Auto-saves notes &amp; links
+                    </span>
+                  )}
+                </div>
+
                 <div className="chat-session-bar">
                   <select
                     className="chat-select"
@@ -994,7 +1033,7 @@ export default function App() {
                   </div>
                 ) : (
                   <div className="quick-prompts">
-                    {QUICK_TASKS.map((q) => (
+                    {(snapshot?.researchMode ? RESEARCH_QUICK_TASKS : QUICK_TASKS).map((q) => (
                       <button key={q} className="quick-chip" onClick={() => sendMessage(q)}>
                         {q}
                       </button>
@@ -1013,7 +1052,9 @@ export default function App() {
                     value={inputText}
                     onChange={(e) => setInputText(e.target.value)}
                     placeholder={
-                      snapshot?.researchDialog?.step === 'confirm_help'
+                      snapshot?.researchMode
+                        ? 'Enter research topic (e.g. diabetic retinopathy, 3 papers on RAG)...'
+                        : snapshot?.researchDialog?.step === 'confirm_help'
                         ? 'Type Yes or No...'
                         : snapshot?.researchDialog?.step === 'awaiting_topic'
                         ? 'Enter your research topic...'

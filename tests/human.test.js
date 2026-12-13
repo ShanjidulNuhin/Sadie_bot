@@ -11,6 +11,7 @@ import { HumanAgent } from '../server/engine/humanAgent.js';
 import {
   buildResearchPortalLinks,
   extractStructuredResearchFields,
+  parseGoogleScholarHtml,
   searchAcademicPapers,
 } from '../server/engine/researchService.js';
 import { createZipBuffer, decodeDataImageUri, fetchImageBuffer } from '../server/engine/imageDownload.js';
@@ -659,4 +660,81 @@ test('Google.com SERP parsing & multi-website answer extraction + expanded factu
 
   const howToPlan = brain.heuristicPlan({ userMessage: 'how does a battery work?', stateSnapshot, memories });
   assert.equal(howToPlan.actions[0]?.type, 'lookup_knowledge');
+});
+
+test('Research Mode toggle, welcome message, direct scholar search, and auto-saved Notes with paper links', async () => {
+  // Verify Google Scholar HTML parsing works cleanly and respects CAPTCHA gate
+  const sampleScholarHtml = `
+    <html><body>
+      <div class="gs_r gs_or gs_scl">
+        <h3 class="gs_rt"><a href="https://arxiv.org/abs/2401.12345">Vision Transformers for Brain Tumor MRI</a></h3>
+        <div class="gs_a">A. Rahman, S. Roy - Medical Imaging Journal, 2024</div>
+        <div class="gs_rs">Evaluated on BraTS dataset with 95.8% accuracy. However, multi-scanner domain shift remains a gap.</div>
+      </div>
+    </body></html>
+  `;
+  const parsedScholar = parseGoogleScholarHtml(sampleScholarHtml);
+  assert.equal(parsedScholar.gated, false);
+  assert.equal(parsedScholar.papers.length, 1);
+  assert.equal(parsedScholar.papers[0].title, 'Vision Transformers for Brain Tumor MRI');
+  assert.equal(parsedScholar.papers[0].url, 'https://arxiv.org/abs/2401.12345');
+
+  const gatedScholar = parseGoogleScholarHtml('<html><body>Please show you are not a robot g-recaptcha</body></html>');
+  assert.equal(gatedScholar.gated, true);
+  assert.equal(gatedScholar.papers.length, 0);
+
+  // Verify REST endpoint /api/chats/research-mode & focused research chat behavior
+  const { app, agent } = createServerApp();
+  const server = app.listen(0);
+  const { port } = server.address();
+  try {
+    const base = `http://127.0.0.1:${port}`;
+    const enableRes = await fetch(`${base}/api/chats/research-mode`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ enabled: true }),
+    });
+    assert.equal(enableRes.status, 200);
+    const enableJson = await enableRes.json();
+    assert.equal(enableJson.researchMode, true);
+    assert.equal(enableJson.welcomeMessage?.text, 'How can I help you?');
+
+    // User gives a research topic in Research Mode without number -> asks "How many papers you want me to review? (1-10)"
+    const askCountRes = await agent.receiveUserMessage('diabetic retinopathy');
+    assert.equal(askCountRes.researchMode, true);
+    assert.equal(askCountRes.awaitingCount, true);
+    assert.ok(askCountRes.reply.text.includes('How many papers you want me to review?'));
+
+    // Rejects invalid >10 count cleanly
+    const invalidRes = await agent.receiveUserMessage('12');
+    assert.equal(invalidRes.awaitingCount, true);
+
+    // User enters 3 -> searches Google Scholar + academic sites, reviews all 3 papers & saves structured Notes + links
+    const topicRes = await agent.receiveUserMessage('3');
+    assert.equal(topicRes.researchMode, true);
+    assert.equal(topicRes.startedResearch?.count, 3);
+    assert.ok(topicRes.startedResearch?.topic.toLowerCase().includes('diabetic retinopathy'));
+    await agent.actionQueue;
+
+    const savedPaperNotes = agent.browser.notes.filter((n) => n.paperMeta);
+    assert.equal(savedPaperNotes.length, 3);
+    assert.ok(savedPaperNotes[0].body.includes('Dataset Used:'));
+    assert.ok(savedPaperNotes[0].body.includes('Accuracy / Metrics:'));
+    assert.ok(savedPaperNotes[0].body.includes('Research Gap:'));
+    assert.ok(savedPaperNotes[0].body.includes('Paper Link:'));
+    assert.ok(savedPaperNotes[0].paperMeta.url);
+    assert.ok(savedPaperNotes[0].paperMeta.scholarUrl.includes('scholar.google.com'));
+
+    // Switching off Research Mode works cleanly
+    const disableRes = await fetch(`${base}/api/chats/research-mode`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ enabled: false }),
+    });
+    const disableJson = await disableRes.json();
+    assert.equal(disableJson.researchMode, false);
+  } finally {
+    agent.stopLoop();
+    await new Promise((resolve) => server.close(resolve));
+  }
 });

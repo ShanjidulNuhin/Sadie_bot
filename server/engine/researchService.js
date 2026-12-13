@@ -267,6 +267,64 @@ async function searchArxiv(topic, limit = 20, start = 0) {
   return parseArxivAtom(xml);
 }
 
+export function parseGoogleScholarHtml(html) {
+  const raw = String(html || '');
+  if (/sorry\/index|g-recaptcha|captcha|not a robot|unusual traffic/i.test(raw)) {
+    return { gated: true, papers: [] };
+  }
+
+  const papers = [];
+  const blockRegex = /<div[^>]*class="[^"]*\bgs_r\b[^"]*\bgs_or\b[^"]*"[^>]*>([\s\S]*?)(?=<div[^>]*class="[^"]*\bgs_r\b[^"]*\bgs_or\b|$)/gi;
+  let bm;
+  while ((bm = blockRegex.exec(raw)) !== null) {
+    const block = bm[1];
+    const titleMatch =
+      block.match(/<h3[^>]*class="[^"]*\bgs_rt\b[^"]*"[^>]*>[\s\S]*?<a[^>]+href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/i) ||
+      block.match(/<h3[^>]*class="[^"]*\bgs_rt\b[^"]*"[^>]*>([\s\S]*?)<\/h3>/i);
+    if (!titleMatch) continue;
+
+    const url = titleMatch.length === 3 ? decodeXmlEntities(titleMatch[1]) : '';
+    const title = decodeXmlEntities((titleMatch.length === 3 ? titleMatch[2] : titleMatch[1]).replace(/<[^>]+>/g, ' '));
+    if (!title || title.length < 4) continue;
+
+    const metaRaw = (block.match(/<div[^>]*class="[^"]*\bgs_a\b[^"]*"[^>]*>([\s\S]*?)<\/div>/i) || [])[1] || '';
+    const metaClean = decodeXmlEntities(metaRaw.replace(/<[^>]+>/g, ' '));
+    const yearMatch = metaClean.match(/\b(19\d{2}|20\d{2})\b/);
+    const authorsPart = metaClean.split('-')[0] || '';
+    const authors = authorsPart
+      .split(',')
+      .map((a) => a.trim())
+      .filter((a) => a.length > 1)
+      .slice(0, 4);
+
+    const snipRaw = (block.match(/<div[^>]*class="[^"]*\bgs_rs\b[^"]*"[^>]*>([\s\S]*?)<\/div>/i) || [])[1] || '';
+    const abstract = decodeXmlEntities(snipRaw.replace(/<[^>]+>/g, ' '));
+    const pdfMatch = block.match(/<div[^>]*class="[^"]*\bgs_or_ggsm\b[^"]*"[^>]*>[\s\S]*?<a[^>]+href="([^"]+)"/i);
+
+    papers.push({
+      id: `gs-${papers.length + 1}-${Math.random().toString(36).slice(2, 7)}`,
+      title,
+      authors,
+      year: yearMatch ? Number(yearMatch[1]) : null,
+      venue: 'Google Scholar',
+      source: 'Google Scholar',
+      citations: null,
+      url: url || `https://scholar.google.com/scholar?q=${encodeURIComponent(title)}`,
+      pdfUrl: pdfMatch ? decodeXmlEntities(pdfMatch[1]) : '',
+      abstract,
+    });
+    if (papers.length >= 12) break;
+  }
+  return { gated: false, papers };
+}
+
+async function searchGoogleScholar(topic) {
+  const url = `https://scholar.google.com/scholar?q=${encodeURIComponent(topic)}&hl=en`;
+  const html = await fetchTextWithTimeout(url, 4500);
+  const parsed = parseGoogleScholarHtml(html);
+  return parsed.gated ? [] : parsed.papers;
+}
+
 function buildFallbackPapers(topic, count = 10) {
   const clean = String(topic || 'Machine Learning').trim();
   const q = encodeURIComponent(clean);
@@ -399,12 +457,13 @@ export async function searchAcademicPapers(
 
   if (useNetwork) {
     const settled = await Promise.allSettled([
+      searchGoogleScholar(cleanTopic),
       searchOpenAlex(cleanTopic, 25, 1),
       searchSemanticScholar(cleanTopic, 25),
       searchArxiv(cleanTopic, 20, 0),
     ]);
 
-    const sourceNames = ['OpenAlex', 'Semantic Scholar', 'arXiv'];
+    const sourceNames = ['Google Scholar', 'OpenAlex', 'Semantic Scholar', 'arXiv'];
     settled.forEach((res, idx) => {
       if (res.status === 'fulfilled' && Array.isArray(res.value) && res.value.length > 0) {
         liveSources.push(sourceNames[idx]);

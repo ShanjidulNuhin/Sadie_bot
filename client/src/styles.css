@@ -839,7 +839,64 @@ body {
   color: rgba(255, 255, 255, 0.45);
 }
 
-/* Multi-Chat Session Bar & Delete Warning Modal */
+/* Research Mode Toggle Bar & Multi-Chat Session Bar */
+.research-mode-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.research-mode-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--panel-2);
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.research-mode-btn:hover {
+  border-color: var(--accent-2);
+}
+
+.research-mode-btn.active {
+  border-color: var(--accent-2);
+  background: rgba(34, 211, 238, 0.16);
+  color: #a5f3fc;
+}
+
+.research-mode-pill {
+  font-size: 10px;
+  font-weight: 700;
+  padding: 2px 6px;
+  border-radius: 999px;
+  background: #0d1322;
+  border: 1px solid var(--border);
+  color: var(--muted);
+}
+
+.research-mode-btn.active .research-mode-pill {
+  background: var(--accent-2);
+  border-color: var(--accent-2);
+  color: #0b0f19;
+}
+
+.research-mode-hint {
+  font-size: 10px;
+  color: #67e8f9;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .chat-session-bar {
   display: flex;
   align-items: center;

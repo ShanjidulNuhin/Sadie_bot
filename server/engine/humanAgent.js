@@ -48,6 +48,7 @@ export class HumanAgent extends EventEmitter {
     this.topicContext = { topic: null, kind: null, shownImageUrls: [], imagePage: 0 };
     this.frontImages = [];
     this.dockedImages = [];
+    this.researchMode = false;
     this.lastUserLanguage = 'en';
 
     this.hydrateFromSession(this.chatStore.getActiveSession());
@@ -123,6 +124,7 @@ export class HumanAgent extends EventEmitter {
     this.dockedImages = Array.isArray(session.dockedImages) ? [...session.dockedImages] : [];
     this.pendingResearch = session.pendingResearch || null;
     this.researchDialog = session.researchDialog || null;
+    this.researchMode = Boolean(session.researchMode);
   }
 
   dockFrontImagesToLeft() {
@@ -150,7 +152,33 @@ export class HumanAgent extends EventEmitter {
       topicContext: this.topicContext,
       pendingResearch: this.pendingResearch,
       researchDialog: this.researchDialog,
+      researchMode: this.researchMode,
     });
+  }
+
+  async setResearchMode(enabled) {
+    const next = Boolean(enabled);
+    this.researchMode = next;
+    this.pendingResearch = null;
+    this.researchDialog = null;
+    let welcomeMessage = null;
+
+    if (next) {
+      this.dockFrontImagesToLeft();
+      this.state.activity = 'awake_idle';
+      this.addThought(
+        'Switched chat into Research Mode. Waiting for any research topic to search Google Scholar & academic databases.',
+        'reasoning'
+      );
+      const welcomeText = await localizeReplyText('How can I help you?', this.lastUserLanguage || 'en');
+      welcomeMessage = this.addChatMessage('human', welcomeText);
+    } else {
+      this.state.activity = 'awake_idle';
+      this.addThought('Exited Research Mode and returned to normal chat mode.', 'system');
+    }
+
+    this.broadcastState();
+    return { researchMode: this.researchMode, welcomeMessage };
   }
 
   createNewChat() {
@@ -214,6 +242,7 @@ export class HumanAgent extends EventEmitter {
       dockedImages: this.dockedImages,
       pendingResearch: this.pendingResearch,
       researchDialog: this.researchDialog,
+      researchMode: this.researchMode,
     };
   }
 
@@ -234,6 +263,171 @@ export class HumanAgent extends EventEmitter {
     const normalizedClean = understood.normalizedText || clean;
     this.lastUserLanguage = understood.detectedLang || 'en';
     const userLang = this.lastUserLanguage;
+
+    // If awaiting paper count (1-10) for a pending research topic (both Research Mode & normal research flow)
+    if (this.pendingResearch || this.researchDialog?.step === 'awaiting_count') {
+      if (/^(cancel|stop|nevermind|no)$/i.test(normalizedClean)) {
+        this.pendingResearch = null;
+        this.researchDialog = null;
+        this.state.activity = 'awake_idle';
+        const replyText = await localizeReplyText(
+          this.researchMode ? 'Okay, no problem. How can I help you?' : 'Okay, no problem. Tell me how can I help you?',
+          userLang
+        );
+        const replyMsg = this.addChatMessage('human', replyText);
+        this.broadcastState();
+        return { reply: replyMsg, cancelled: true };
+      }
+
+      const count = extractNumberValue(normalizedClean);
+      if (count === null) {
+        this.state.activity = 'awake_idle';
+        const replyText = await localizeReplyText(
+          'Please enter a number between 1 and 10 (minimum 1, maximum 10). How many papers you want me to review?',
+          userLang
+        );
+        const replyMsg = this.addChatMessage('human', replyText);
+        this.broadcastState();
+        return { reply: replyMsg, awaitingCount: true };
+      }
+
+      if (Number.isNaN(count) || count < 1 || count > 10) {
+        this.state.activity = 'awake_idle';
+        const replyText = await localizeReplyText(
+          'Minimum is 1 and maximum is 10 papers. Please enter a number from 1 to 10.',
+          userLang
+        );
+        const replyMsg = this.addChatMessage('human', replyText);
+        this.broadcastState();
+        return { reply: replyMsg, awaitingCount: true };
+      }
+
+      const topic = this.pendingResearch?.topic || this.researchDialog?.topic;
+      this.pendingResearch = null;
+      this.researchDialog = null;
+      this.topicContext = {
+        topic,
+        kind: 'research',
+        shownImageUrls: [],
+        imagePage: 0,
+      };
+      this.addThought(`Starting search on "${topic}" to review ${count} unreviewed paper(s).`, 'reasoning');
+      const replyText = await localizeReplyText(
+        `Searching Google Scholar & research sites for "${topic}" and reviewing ${count} new paper${count > 1 ? 's' : ''} (skipping any already-reviewed papers), saving everything important + paper links to Notes.`,
+        userLang
+      );
+      const replyMsg = this.addChatMessage('human', replyText);
+      this.enqueueActions(
+        [
+          { type: 'search_and_read', query: topic, paperCount: count, saveStructuredNotes: true },
+          { type: 'save_article_to_notes' },
+        ],
+        `Research (${count} papers): ${topic}`
+      );
+      this.broadcastState();
+      return { reply: replyMsg, startedResearch: { topic, count }, researchMode: this.researchMode };
+    }
+
+    // Dedicated Research Mode: chat focuses 100% on searching Google Scholar / academic databases and saving notes with paper links
+    if (this.researchMode) {
+      if (/^(?:exit|turn off|disable|close|leave)\s+research(?:\s+mode)?$/i.test(normalizedClean)) {
+        await this.setResearchMode(false);
+        const exitReply = await localizeReplyText(
+          'Exited Research Mode. Tell me how I can help you!',
+          userLang
+        );
+        const replyMsg = this.addChatMessage('human', exitReply);
+        this.broadcastState();
+        return { reply: replyMsg, researchMode: false };
+      }
+
+      if (/^(?:hi|hello|hey|good\s+(?:morning|afternoon|evening)|thanks|thank you|thx|ok|okay)[.!?]*$/i.test(normalizedClean)) {
+        this.state.activity = 'awake_idle';
+        const greetText = await localizeReplyText(
+          'How can I help you? Share any research topic and I will search Google Scholar & research sites and save the key details and paper link to Notes.',
+          userLang
+        );
+        const replyMsg = this.addChatMessage('human', greetText);
+        this.broadcastState();
+        return { reply: replyMsg, researchMode: true };
+      }
+
+      const numMatch = normalizedClean.match(/\b(\d{1,2})\b/);
+      const wordCount = extractNumberValue(normalizedClean);
+      const explicitCount = numMatch
+        ? Math.max(1, Math.min(10, parseInt(numMatch[1], 10)))
+        : wordCount
+        ? Math.max(1, Math.min(10, wordCount))
+        : null;
+
+      const isFollowUpMore =
+        this.topicContext?.kind === 'research' &&
+        Boolean(this.topicContext?.topic) &&
+        /^(?:(?:give\s+me\s+)?(?:\d{1,2}\s+)?(?:more|another|next)|more\s+(?:papers?|results?))$/i.test(
+          normalizedClean.replace(/[.!?]+$/, '')
+        );
+
+      let topic = isFollowUpMore
+        ? this.topicContext.topic
+        : normalizedClean
+            .replace(/^(?:please\s+|can\s+you\s+)?(?:search(?:\s+for)?|google\s+scholar(?:\s+for)?|look\s+up|find|give\s+me|show\s+me|review|research(?:\s+on|\s+about)?)\s+/i, '')
+            .replace(/\b\d{1,2}\s+(?:papers?|articles?|studies?)\s*(?:on|about|for)?\b/gi, ' ')
+            .replace(/\b(?:research\s+papers?|papers?|studies?|articles?)\s+(?:on|about|for)\b/gi, ' ')
+            .replace(/\b(?:on|in)\s+google\s+scholar\b/gi, ' ')
+            .replace(/\b(?:topic[:\s]+)\b/gi, ' ')
+            .replace(/\bplease\b/gi, ' ')
+            .replace(/\s+/g, ' ')
+            .trim()
+            .replace(/[.!?]+$/, '');
+
+      if (!topic) topic = clean.replace(/[.!?]+$/, '');
+
+      this.topicContext = {
+        topic,
+        kind: 'research',
+        shownImageUrls: [],
+        imagePage: 0,
+      };
+
+      // If no explicit count was given yet, ask "How many papers you want me to review?" (1-10)
+      if (!explicitCount) {
+        this.pendingResearch = { topic };
+        this.researchDialog = { step: 'awaiting_count', topic };
+        this.state.activity = 'awake_idle';
+        this.addThought(
+          `Research Mode topic "${topic}" received. Asking user how many papers (1-10) to review.`,
+          'reasoning'
+        );
+        const askText = await localizeReplyText(
+          'How many papers you want me to review? (1-10)',
+          userLang
+        );
+        const replyMsg = this.addChatMessage('human', askText);
+        this.broadcastState();
+        return { reply: replyMsg, awaitingCount: true, topic, researchMode: true };
+      }
+
+      this.addThought(
+        `Research Mode: directly searching Google Scholar & research sites for "${topic}" (${explicitCount} unreviewed paper(s)).`,
+        'reasoning'
+      );
+      const startText = await localizeReplyText(
+        `Searching Google Scholar & popular research sites for "${topic}" (${explicitCount} unreviewed paper${
+          explicitCount > 1 ? 's' : ''
+        }) and saving important findings + paper link to Notes.`,
+        userLang
+      );
+      const replyMsg = this.addChatMessage('human', startText);
+      this.enqueueActions(
+        [
+          { type: 'search_and_read', query: topic, paperCount: explicitCount, saveStructuredNotes: true },
+          { type: 'save_article_to_notes' },
+        ],
+        `Research Mode (${explicitCount} paper${explicitCount > 1 ? 's' : ''}): ${topic}`
+      );
+      this.broadcastState();
+      return { reply: replyMsg, startedResearch: { topic, count: explicitCount }, researchMode: true };
+    }
 
     // Multi-turn conversational research flow
     if (this.researchDialog?.step === 'confirm_help') {
@@ -293,61 +487,6 @@ export class HumanAgent extends EventEmitter {
       const replyMsg = this.addChatMessage('human', replyText);
       this.broadcastState();
       return { reply: replyMsg, awaitingCount: true, topic };
-    }
-
-    // If awaiting paper count (1-10) for a pending research topic
-    if (this.pendingResearch || this.researchDialog?.step === 'awaiting_count') {
-      if (/^(cancel|stop|nevermind|no)$/i.test(normalizedClean)) {
-        this.pendingResearch = null;
-        this.researchDialog = null;
-        this.state.activity = 'awake_idle';
-        const replyText = await localizeReplyText('Okay, no problem. Tell me how can I help you?', userLang);
-        const replyMsg = this.addChatMessage('human', replyText);
-        this.broadcastState();
-        return { reply: replyMsg, cancelled: true };
-      }
-
-      const count = extractNumberValue(normalizedClean);
-      if (count === null) {
-        this.state.activity = 'awake_idle';
-        const replyText = await localizeReplyText(
-          'Please enter a number between 1 and 10 (minimum 1, maximum 10). How many papers you want me to review?',
-          userLang
-        );
-        const replyMsg = this.addChatMessage('human', replyText);
-        this.broadcastState();
-        return { reply: replyMsg, awaitingCount: true };
-      }
-
-      if (Number.isNaN(count) || count < 1 || count > 10) {
-        this.state.activity = 'awake_idle';
-        const replyText = await localizeReplyText(
-          'Minimum is 1 and maximum is 10 papers. Please enter a number from 1 to 10.',
-          userLang
-        );
-        const replyMsg = this.addChatMessage('human', replyText);
-        this.broadcastState();
-        return { reply: replyMsg, awaitingCount: true };
-      }
-
-      const topic = this.pendingResearch?.topic || this.researchDialog?.topic;
-      this.pendingResearch = null;
-      this.researchDialog = null;
-      this.addThought(`Starting search on "${topic}" to review ${count} unreviewed paper(s).`, 'reasoning');
-      const replyText = await localizeReplyText(
-        `Searching for "${topic}" and reviewing ${count} new paper${count > 1 ? 's' : ''} (skipping any already-reviewed papers).`,
-        userLang
-      );
-      const replyMsg = this.addChatMessage('human', replyText);
-      this.enqueueActions(
-        [
-          { type: 'search_and_read', query: topic, paperCount: count, saveStructuredNotes: true },
-          { type: 'save_article_to_notes' },
-        ],
-        `Research (${count} papers): ${topic}`
-      );
-      this.broadcastState();
-      return { reply: replyMsg, startedResearch: { topic, count } };
     }
 
     const memories = this.memory.recall(normalizedClean, 6);

@@ -43,6 +43,7 @@ export class ChatStore {
       topicContext: { topic: null, kind: null, shownImageUrls: [], imagePage: 0 },
       pendingResearch: null,
       researchDialog: null,
+      researchMode: false,
     };
   }
 
@@ -123,6 +124,9 @@ export class ChatStore {
     if (payload.researchDialog !== undefined) {
       active.researchDialog = payload.researchDialog;
     }
+    if (payload.researchMode !== undefined) {
+      active.researchMode = Boolean(payload.researchMode);
+    }
     active.updatedAt = new Date().toISOString();
     this.save();
     return active;
@@ -170,6 +174,7 @@ export class ChatStore {
       messageCount: (s.messages || []).length,
       noteCount: (s.notes || []).length,
       memoryCount: ((s.memories?.episodic || []).length + (s.memories?.semantic || []).length),
+      researchMode: Boolean(s.researchMode),
       createdAt: s.createdAt,
       updatedAt: s.updatedAt,
     }));

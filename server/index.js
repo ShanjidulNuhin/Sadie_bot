@@ -164,6 +164,17 @@ export function createServerApp() {
     });
   });
 
+  app.post('/api/chats/research-mode', async (req, res) => {
+    const { enabled } = req.body || {};
+    const result = await agent.setResearchMode(Boolean(enabled));
+    res.json({
+      ...result,
+      activeChatId: agent.chatStore.activeChatId,
+      chats: agent.chatStore.getSummaryList(),
+      chat: agent.chatHistory.slice(-40),
+    });
+  });
+
   app.post('/api/images/dock', (_req, res) => {
     agent.dockFrontImagesToLeft();
     res.json({ frontImages: agent.frontImages, dockedImages: agent.dockedImages });
