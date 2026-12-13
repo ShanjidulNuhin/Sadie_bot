@@ -24,7 +24,12 @@ import {
   parseGoogleSearchHtml,
   parseKnowledgeQuery,
 } from '../server/engine/knowledgeService.js';
-import { searchImages } from '../server/engine/imageService.js';
+import {
+  configureImageSearch,
+  getImageSearchPublicConfig,
+  searchImages,
+  setImageSearchConfigFile,
+} from '../server/engine/imageService.js';
 import { BrainAdapter } from '../server/engine/brainAdapter.js';
 
 test('HumanStateEngine adjusts typing speed & typo rate under fatigue', () => {
@@ -684,7 +689,8 @@ test('Research Mode toggle, welcome message, direct scholar search, and auto-sav
   assert.equal(gatedScholar.papers.length, 0);
 
   // Verify REST endpoint /api/chats/research-mode & focused research chat behavior
-  const { app, agent } = createServerApp();
+  const tmpData = fs.mkdtempSync(path.join(os.tmpdir(), 'vh-research-'));
+  const { app, agent } = createServerApp({ customDataDir: tmpData });
   const server = app.listen(0);
   const { port } = server.address();
   try {
@@ -736,5 +742,161 @@ test('Research Mode toggle, welcome message, direct scholar search, and auto-sav
   } finally {
     agent.stopLoop();
     await new Promise((resolve) => server.close(resolve));
+    fs.rmSync(tmpData, { recursive: true, force: true });
+  }
+});
+
+test('Auth signup, Login mismatch, Google sign-in, and Guest limits work end-to-end without email verification', async () => {
+  const tmpData = fs.mkdtempSync(path.join(os.tmpdir(), 'vh-auth-'));
+  const prevOffline = process.env.VIEWLIKE_OFFLINE;
+  process.env.VIEWLIKE_OFFLINE = '1';
+  const { app, agent } = createServerApp({ customDataDir: tmpData });
+  const server = app.listen(0);
+  const { port } = server.address();
+
+  try {
+    const base = `http://127.0.0.1:${port}`;
+
+    // 1. Signup directly creates account (no email verification code needed; user then logs in on Login page)
+    const signupRes = await fetch(`${base}/api/auth/signup`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: 'Sarah Khan', email: 'sarah@example.com', password: 'secret123' }),
+    });
+    assert.equal(signupRes.status, 200);
+    const signupJson = await signupRes.json();
+    assert.equal(signupJson.ok, true);
+    assert.equal(signupJson.email, 'sarah@example.com');
+    assert.equal(signupJson.token, undefined);
+
+    // 2. Login mismatch returns "Account does not match"
+    const badLogin = await fetch(`${base}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ identifier: 'sarah@example.com', password: 'wrongpass' }),
+    });
+    assert.equal(badLogin.status, 401);
+    const badLoginJson = await badLogin.json();
+    assert.match(badLoginJson.error, /Account does not match/i);
+
+    // Login with created email + password works
+    const goodLogin = await fetch(`${base}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ identifier: 'sarah@example.com', password: 'secret123' }),
+    });
+    assert.equal(goodLogin.status, 200);
+    const goodLoginJson = await goodLogin.json();
+    assert.ok(goodLoginJson.token);
+    assert.equal(goodLoginJson.user.role, 'user');
+
+    // Login with derived username also works
+    const userLogin = await fetch(`${base}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ identifier: goodLoginJson.user.username, password: 'secret123' }),
+    });
+    assert.equal(userLogin.status, 200);
+
+    // 3. Continue With Google: verify & directly login
+    const gVerify = await fetch(`${base}/api/auth/google/verify`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: 'alex.dev@gmail.com', name: 'Alex' }),
+    });
+    assert.equal(gVerify.status, 200);
+    const gVerifyJson = await gVerify.json();
+    assert.ok(gVerifyJson.token);
+    assert.equal(gVerifyJson.user.provider, 'google');
+    assert.equal(gVerifyJson.user.role, 'user');
+
+    // 4. Continue as a Guest -> direct login, max 2 research papers, and image downloads blocked (403)
+    const guestRes = await fetch(`${base}/api/auth/guest`, { method: 'POST' });
+    const guestJson = await guestRes.json();
+    assert.equal(guestJson.user.role, 'guest');
+    const guestToken = guestJson.token;
+
+    // Image downloads blocked for Guest (single & batch ZIP)
+    const svgUri = `data:image/svg+xml;charset=utf-8,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"/>')}`;
+    const guestSingleDl = await fetch(
+      `${base}/api/image/download?url=${encodeURIComponent(svgUri)}&token=${encodeURIComponent(guestToken)}`
+    );
+    assert.equal(guestSingleDl.status, 403);
+
+    const guestZipDl = await fetch(`${base}/api/images/download-zip`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-auth-token': guestToken },
+      body: JSON.stringify({ images: [{ title: 'A', url: svgUri }, { title: 'B', url: svgUri }] }),
+    });
+    assert.equal(guestZipDl.status, 403);
+
+    // Research paper > 2 blocked for Guest (requiresLogin: true)
+    await fetch(`${base}/api/chats/research-mode`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-auth-token': guestToken },
+      body: JSON.stringify({ enabled: true }),
+    });
+    await fetch(`${base}/api/chat`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-auth-token': guestToken },
+      body: JSON.stringify({ message: 'diabetic retinopathy' }),
+    });
+    const guestTenRes = await fetch(`${base}/api/chat`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-auth-token': guestToken },
+      body: JSON.stringify({ message: '10' }),
+    });
+    const guestTenJson = await guestTenRes.json();
+    assert.equal(guestTenJson.requiresLogin, true);
+    assert.equal(guestTenJson.reason, 'guest_paper_limit');
+
+    // Guest CAN review 2 papers
+    const guestTwoRes = await fetch(`${base}/api/chat`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-auth-token': guestToken },
+      body: JSON.stringify({ message: '2' }),
+    });
+    const guestTwoJson = await guestTwoRes.json();
+    assert.equal(guestTwoJson.startedResearch?.count, 2);
+    await agent.actionQueue;
+  } finally {
+    agent.stopLoop();
+    await new Promise((resolve) => server.close(resolve));
+    fs.rmSync(tmpData, { recursive: true, force: true });
+    if (prevOffline === undefined) delete process.env.VIEWLIKE_OFFLINE;
+    else process.env.VIEWLIKE_OFFLINE = prevOffline;
+  }
+});
+
+test('Google Image Search API configuration persists cleanly and reports live status', async () => {
+  const tmpData = fs.mkdtempSync(path.join(os.tmpdir(), 'vh-imgcfg-'));
+  const { app, agent } = createServerApp({ customDataDir: tmpData });
+  const server = app.listen(0);
+  const { port } = server.address();
+  try {
+    const base = `http://127.0.0.1:${port}`;
+    const res = await fetch(`${base}/api/image-search/config`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        provider: 'serper',
+        serperApiKey: 'demo-serper-key-12345',
+      }),
+    });
+    assert.equal(res.status, 200);
+    const json = await res.json();
+    assert.equal(json.provider, 'serper');
+    assert.equal(json.hasSerperKey, true);
+    assert.equal(json.liveGoogleActive, true);
+
+    const cfgPath = path.join(tmpData, 'image-search.json');
+    assert.ok(fs.existsSync(cfgPath));
+    setImageSearchConfigFile(cfgPath);
+    assert.equal(getImageSearchPublicConfig().hasSerperKey, true);
+  } finally {
+    configureImageSearch({ provider: 'auto', serperApiKey: '', googleCseKey: '', googleCseCx: '', serpApiKey: '' });
+    agent.stopLoop();
+    await new Promise((resolve) => server.close(resolve));
+    fs.rmSync(tmpData, { recursive: true, force: true });
   }
 });

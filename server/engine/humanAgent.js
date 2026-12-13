@@ -6,7 +6,7 @@ import { VirtualBrowser } from './virtualBrowser.js';
 import { BrainAdapter } from './brainAdapter.js';
 import { ChatStore } from './chatStore.js';
 import { searchAcademicPapers } from './researchService.js';
-import { searchImages } from './imageService.js';
+import { getImageSearchPublicConfig, searchImages } from './imageService.js';
 import { lookupKnowledge, parseKnowledgeQuery } from './knowledgeService.js';
 import {
   extractNumberValue,
@@ -233,6 +233,7 @@ export class HumanAgent extends EventEmitter {
       human: this.state.getSnapshot(),
       browser: this.browser.getSnapshot(),
       brain: this.brain.getPublicConfig(),
+      imageSearch: getImageSearchPublicConfig(),
       memories: this.memory.getAll(),
       thoughts: this.thoughts.slice(0, 25),
       chat: this.chatHistory.slice(-40),
@@ -249,7 +250,7 @@ export class HumanAgent extends EventEmitter {
   /**
    * Handle a message or task request from the user
    */
-  async receiveUserMessage(text) {
+  async receiveUserMessage(text, { userRole = 'user' } = {}) {
     const clean = String(text || '').trim();
     if (!clean) return null;
 
@@ -300,6 +301,25 @@ export class HumanAgent extends EventEmitter {
         const replyMsg = this.addChatMessage('human', replyText);
         this.broadcastState();
         return { reply: replyMsg, awaitingCount: true };
+      }
+
+      // Guest account limitation: maximum 2 research papers per review request
+      if (userRole === 'guest' && count > 2) {
+        this.state.activity = 'awake_idle';
+        const replyText = await localizeReplyText(
+          'Guest accounts can review up to 2 research papers. Please Login or Continue With Google to review 3 to 10 papers.',
+          userLang
+        );
+        const replyMsg = this.addChatMessage('human', replyText);
+        this.broadcastState();
+        return {
+          reply: replyMsg,
+          awaitingCount: true,
+          requiresLogin: true,
+          reason: 'guest_paper_limit',
+          maxGuestPapers: 2,
+          requestedCount: count,
+        };
       }
 
       const topic = this.pendingResearch?.topic || this.researchDialog?.topic;
@@ -405,6 +425,26 @@ export class HumanAgent extends EventEmitter {
         const replyMsg = this.addChatMessage('human', askText);
         this.broadcastState();
         return { reply: replyMsg, awaitingCount: true, topic, researchMode: true };
+      }
+
+      if (userRole === 'guest' && explicitCount > 2) {
+        this.pendingResearch = { topic };
+        this.researchDialog = { step: 'awaiting_count', topic };
+        this.state.activity = 'awake_idle';
+        const replyText = await localizeReplyText(
+          'Guest accounts can review up to 2 research papers. Please Login or Continue With Google to review 3 to 10 papers.',
+          userLang
+        );
+        const replyMsg = this.addChatMessage('human', replyText);
+        this.broadcastState();
+        return {
+          reply: replyMsg,
+          awaitingCount: true,
+          requiresLogin: true,
+          reason: 'guest_paper_limit',
+          maxGuestPapers: 2,
+          requestedCount: explicitCount,
+        };
       }
 
       this.addThought(

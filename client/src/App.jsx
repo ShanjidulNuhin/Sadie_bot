@@ -12,6 +12,8 @@ import {
   Download,
   ExternalLink,
   FileText,
+  LogIn,
+  LogOut,
   Mic,
   MicOff,
   Moon,
@@ -22,6 +24,7 @@ import {
   Sparkles,
   Square,
   Trash2,
+  User,
   Volume2,
   VolumeX,
   X,
@@ -29,6 +32,7 @@ import {
 } from 'lucide-react';
 import Avatar from './components/Avatar.jsx';
 import BrowserViewport from './components/BrowserViewport.jsx';
+import AuthModal from './components/AuthModal.jsx';
 
 const QUICK_TASKS = [
   'a beautiful tree image',
@@ -106,6 +110,10 @@ export default function App() {
   const [lightbox, setLightbox] = useState(null); // { images: [...], index: number } | null
   const [deleteConfirmChatId, setDeleteConfirmChatId] = useState(null);
   const [downloadingAll, setDownloadingAll] = useState(false);
+  const [authToken, setAuthToken] = useState(() => localStorage.getItem('vh_auth_token') || '');
+  const [authUser, setAuthUser] = useState(null);
+  const [authModalOpen, setAuthModalOpen] = useState(false);
+  const [authReason, setAuthReason] = useState('');
   const touchStartXRef = useRef(null);
 
   const [brainForm, setBrainForm] = useState({
@@ -114,6 +122,14 @@ export default function App() {
     apiKey: '',
     ollamaUrl: 'http://localhost:11434',
   });
+  const [imageSearchForm, setImageSearchForm] = useState({
+    provider: 'auto',
+    serperApiKey: '',
+    googleCseKey: '',
+    googleCseCx: '',
+    serpApiKey: '',
+  });
+  const [imageConfigSaved, setImageConfigSaved] = useState(false);
 
   const chatEndRef = useRef(null);
   const chatListRef = useRef(null);
@@ -135,6 +151,29 @@ export default function App() {
             model: data.brain.model || '',
             ollamaUrl: data.brain.ollamaUrl || 'http://localhost:11434',
           }));
+        }
+        if (data?.imageSearch) {
+          setImageSearchForm((prev) => ({
+            ...prev,
+            provider: data.imageSearch.provider || 'auto',
+            googleCseCx: data.imageSearch.googleCseCx || '',
+          }));
+        }
+      })
+      .catch(() => {});
+
+    const savedTok = localStorage.getItem('vh_auth_token') || '';
+    fetch('/api/auth/me', {
+      headers: savedTok ? { 'x-auth-token': savedTok } : {},
+    })
+      .then((r) => r.json())
+      .then((data) => {
+        if (data?.authenticated && data?.user) {
+          setAuthUser(data.user);
+        } else if (savedTok) {
+          localStorage.removeItem('vh_auth_token');
+          setAuthToken('');
+          setAuthUser(null);
         }
       })
       .catch(() => {});
@@ -287,17 +326,76 @@ export default function App() {
     }
   }, [snapshot?.chat, voiceEnabled, voices]);
 
+  const openLoginPopup = (reason = '') => {
+    setAuthReason(reason);
+    setAuthModalOpen(true);
+  };
+
+  const handleAuthenticated = (token, user) => {
+    if (token) {
+      localStorage.setItem('vh_auth_token', token);
+      setAuthToken(token);
+    }
+    setAuthUser(user);
+    setAuthModalOpen(false);
+    setAuthReason('');
+  };
+
+  const handleLogout = async () => {
+    try {
+      await fetch('/api/auth/logout', {
+        method: 'POST',
+        headers: authToken ? { 'x-auth-token': authToken } : {},
+      });
+    } catch {
+      // ignore network error on logout
+    }
+    localStorage.removeItem('vh_auth_token');
+    setAuthToken('');
+    setAuthUser(null);
+  };
+
   const sendMessage = async (textOverride) => {
     const msg = (textOverride ?? inputText).trim();
     if (!msg || sending) return;
+
+    // Ask user to log in / continue with Google / continue as Guest when trying to chat
+    if (!authUser) {
+      openLoginPopup('Please log in, continue with Google, or continue as a Guest to start chatting.');
+      return;
+    }
+
+    // Enforce Guest paper limit (max 2) when picking from 1-10 or requesting >2 papers in Research Mode
+    if (authUser.role === 'guest') {
+      const numMatch = msg.match(/\b(\d{1,2})\b/);
+      const numVal = numMatch ? parseInt(numMatch[1], 10) : null;
+      const inResearchCountPrompt = Boolean(snapshot?.pendingResearch || snapshot?.researchDialog?.step === 'awaiting_count');
+      const inResearchTopicWithBigNum = Boolean(snapshot?.researchMode && numVal && numVal > 2);
+      if ((inResearchCountPrompt && numVal && numVal > 2) || inResearchTopicWithBigNum) {
+        openLoginPopup(
+          'Guest accounts cannot review more than 2 research papers. Please Login or Continue With Google for 3 to 10 papers.'
+        );
+        return;
+      }
+    }
+
     setSending(true);
     if (!textOverride) setInputText('');
     try {
-      await fetch('/api/chat', {
+      const res = await fetch('/api/chat', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...(authToken ? { 'x-auth-token': authToken } : {}),
+        },
         body: JSON.stringify({ message: msg }),
       });
+      const data = await res.json().catch(() => null);
+      if (data?.requiresLogin) {
+        openLoginPopup(
+          'Guest accounts cannot review more than 2 research papers. Please Login or Continue With Google to continue.'
+        );
+      }
     } finally {
       setSending(false);
     }
@@ -361,6 +459,29 @@ export default function App() {
     });
   };
 
+  const saveImageSearchSettings = async (e) => {
+    e.preventDefault();
+    await fetch('/api/image-search/config', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        provider: imageSearchForm.provider,
+        ...(imageSearchForm.serperApiKey ? { serperApiKey: imageSearchForm.serperApiKey } : {}),
+        ...(imageSearchForm.googleCseKey ? { googleCseKey: imageSearchForm.googleCseKey } : {}),
+        googleCseCx: imageSearchForm.googleCseCx,
+        ...(imageSearchForm.serpApiKey ? { serpApiKey: imageSearchForm.serpApiKey } : {}),
+      }),
+    });
+    setImageSearchForm((prev) => ({
+      ...prev,
+      serperApiKey: '',
+      googleCseKey: '',
+      serpApiKey: '',
+    }));
+    setImageConfigSaved(true);
+    setTimeout(() => setImageConfigSaved(false), 2500);
+  };
+
   const handleBrowserDirectClick = async (elementId) => {
     await fetch('/api/browser/click', {
       method: 'POST',
@@ -376,11 +497,18 @@ export default function App() {
   };
 
   const toggleResearchMode = async () => {
+    if (!authUser) {
+      openLoginPopup('Please log in, continue with Google, or continue as a Guest to use Research Mode.');
+      return;
+    }
     const nextEnabled = !snapshot?.researchMode;
     isNearBottomRef.current = true;
     await fetch('/api/chats/research-mode', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        ...(authToken ? { 'x-auth-token': authToken } : {}),
+      },
       body: JSON.stringify({ enabled: nextEnabled }),
     });
     setRightTab('chat');
@@ -437,6 +565,12 @@ export default function App() {
   };
 
   const downloadSingleImage = (img, idx = 0) => {
+    if (!authUser || authUser.role === 'guest') {
+      openLoginPopup(
+        'Guest accounts cannot download images. Please Login or Continue With Google to download images.'
+      );
+      return;
+    }
     const targetUrl = img?.url || img?.thumbUrl;
     if (!targetUrl) return;
     const baseName = makeSafeImageName(img?.title, idx);
@@ -447,7 +581,7 @@ export default function App() {
       const ext = extMatch ? (extMatch[1] === 'svg+xml' ? 'svg' : extMatch[1]) : 'png';
       a.download = `${baseName}.${ext}`;
     } else {
-      a.href = `/api/image/download?url=${encodeURIComponent(targetUrl)}&filename=${encodeURIComponent(baseName)}`;
+      a.href = `/api/image/download?url=${encodeURIComponent(targetUrl)}&filename=${encodeURIComponent(baseName)}&token=${encodeURIComponent(authToken || '')}`;
       a.download = baseName;
     }
     document.body.appendChild(a);
@@ -456,6 +590,12 @@ export default function App() {
   };
 
   const downloadAllImages = async (images, zipName = 'saide-images') => {
+    if (!authUser || authUser.role === 'guest') {
+      openLoginPopup(
+        'Guest accounts cannot download images. Please Login or Continue With Google to download images.'
+      );
+      return;
+    }
     if (!Array.isArray(images) || images.length === 0 || downloadingAll) return;
     if (images.length === 1) {
       downloadSingleImage(images[0], 0);
@@ -465,9 +605,18 @@ export default function App() {
     try {
       const res = await fetch('/api/images/download-zip', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...(authToken ? { 'x-auth-token': authToken } : {}),
+        },
         body: JSON.stringify({ images, zipName }),
       });
+      if (res.status === 403) {
+        openLoginPopup(
+          'Guest accounts cannot download images. Please Login or Continue With Google to download images.'
+        );
+        return;
+      }
       if (!res.ok) throw new Error('ZIP download failed');
       const blob = await res.blob();
       const blobUrl = URL.createObjectURL(blob);
@@ -506,13 +655,20 @@ export default function App() {
 
   const startResearch = async (e) => {
     e.preventDefault();
+    if (!authUser) {
+      openLoginPopup('Please log in, continue with Google, or continue as a Guest to research papers.');
+      return;
+    }
     const topic = researchTopic.trim();
     if (!topic) return;
     setResearchTopic('');
     setRightTab('chat');
     await fetch('/api/research', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        ...(authToken ? { 'x-auth-token': authToken } : {}),
+      },
       body: JSON.stringify({ topic }),
     });
   };
@@ -592,6 +748,40 @@ export default function App() {
           <button className="pill-btn danger" onClick={() => triggerSim({ action: 'stop' })}>
             <Square size={13} /> Stop Action
           </button>
+
+          {authUser ? (
+            <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+              <span
+                className={`pill-btn ${authUser.role === 'guest' ? '' : 'active'}`}
+                style={{ cursor: authUser.role === 'guest' ? 'pointer' : 'default' }}
+                onClick={() => {
+                  if (authUser.role === 'guest') {
+                    openLoginPopup('Upgrade from Guest to unlock full 1-10 paper reviews and image downloads.');
+                  }
+                }}
+                title={authUser.role === 'guest' ? 'Click to Login or Continue with Google' : authUser.email}
+              >
+                <User size={13} />
+                {authUser.role === 'guest' ? 'Guest (Login)' : authUser.name || authUser.email}
+              </span>
+              <button
+                type="button"
+                className="pill-btn"
+                onClick={handleLogout}
+                title="Sign out"
+              >
+                <LogOut size={13} />
+              </button>
+            </div>
+          ) : (
+            <button
+              type="button"
+              className="pill-btn active"
+              onClick={() => openLoginPopup('')}
+            >
+              <LogIn size={13} /> Login
+            </button>
+          )}
         </div>
       </header>
 
@@ -1284,60 +1474,140 @@ export default function App() {
             )}
 
             {rightTab === 'settings' && (
-              <form className="settings-group scroll-y" onSubmit={saveBrainSettings}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 6, color: '#a5f3fc' }}>
-                  <Cpu size={14} />
-                  <span>Active: {snapshot?.brain?.provider} ({snapshot?.brain?.model})</span>
-                </div>
+              <div className="scroll-y" style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: 14 }}>
+                <form className="settings-group" onSubmit={saveBrainSettings}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, color: '#a5f3fc' }}>
+                    <Cpu size={14} />
+                    <span>Active: {snapshot?.brain?.provider} ({snapshot?.brain?.model})</span>
+                  </div>
 
-                <label>
-                  AI Provider
-                  <select
-                    value={brainForm.provider}
-                    onChange={(e) => setBrainForm({ ...brainForm, provider: e.target.value })}
-                  >
-                    <option value="heuristic">Built-in Offline Human Brain (Default)</option>
-                    <option value="gemini">Google Gemini API</option>
-                    <option value="openai">OpenAI API</option>
-                    <option value="ollama">Local Ollama</option>
-                  </select>
-                </label>
-
-                <label>
-                  Model Name (optional override)
-                  <input
-                    value={brainForm.model}
-                    onChange={(e) => setBrainForm({ ...brainForm, model: e.target.value })}
-                    placeholder="e.g. gemini-2.5-flash, gpt-4o-mini, llama3.2"
-                  />
-                </label>
-
-                {(brainForm.provider === 'gemini' || brainForm.provider === 'openai') && (
                   <label>
-                    API Key (stored in server RAM only)
+                    AI Provider
+                    <select
+                      value={brainForm.provider}
+                      onChange={(e) => setBrainForm({ ...brainForm, provider: e.target.value })}
+                    >
+                      <option value="heuristic">Built-in Offline Human Brain (Default)</option>
+                      <option value="gemini">Google Gemini API</option>
+                      <option value="openai">OpenAI API</option>
+                      <option value="ollama">Local Ollama</option>
+                    </select>
+                  </label>
+
+                  <label>
+                    Model Name (optional override)
                     <input
-                      type="password"
-                      value={brainForm.apiKey}
-                      onChange={(e) => setBrainForm({ ...brainForm, apiKey: e.target.value })}
-                      placeholder="Paste API key..."
+                      value={brainForm.model}
+                      onChange={(e) => setBrainForm({ ...brainForm, model: e.target.value })}
+                      placeholder="e.g. gemini-2.5-flash, gpt-4o-mini, llama3.2"
                     />
                   </label>
-                )}
 
-                {brainForm.provider === 'ollama' && (
+                  {(brainForm.provider === 'gemini' || brainForm.provider === 'openai') && (
+                    <label>
+                      API Key (stored in server RAM only)
+                      <input
+                        type="password"
+                        value={brainForm.apiKey}
+                        onChange={(e) => setBrainForm({ ...brainForm, apiKey: e.target.value })}
+                        placeholder="Paste API key..."
+                      />
+                    </label>
+                  )}
+
+                  {brainForm.provider === 'ollama' && (
+                    <label>
+                      Ollama URL
+                      <input
+                        value={brainForm.ollamaUrl}
+                        onChange={(e) => setBrainForm({ ...brainForm, ollamaUrl: e.target.value })}
+                      />
+                    </label>
+                  )}
+
+                  <button type="submit" className="pill-btn active" style={{ justifyContent: 'center', padding: 9 }}>
+                    Apply AI Brain Config
+                  </button>
+                </form>
+
+                <form
+                  className="settings-group"
+                  style={{ borderTop: '1px solid var(--border)', paddingTop: 12 }}
+                  onSubmit={saveImageSearchSettings}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', color: '#a5f3fc' }}>
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontWeight: 700 }}>
+                      <Search size={13} /> Live Google Image Search API
+                    </span>
+                    <span style={{ fontSize: 10, color: snapshot?.imageSearch?.liveGoogleActive ? '#10b981' : 'var(--muted)' }}>
+                      {snapshot?.imageSearch?.liveGoogleActive ? 'Google API Active' : 'Public Archives'}
+                    </span>
+                  </div>
+
                   <label>
-                    Ollama URL
-                    <input
-                      value={brainForm.ollamaUrl}
-                      onChange={(e) => setBrainForm({ ...brainForm, ollamaUrl: e.target.value })}
-                    />
+                    Google Image Provider
+                    <select
+                      value={imageSearchForm.provider}
+                      onChange={(e) => setImageSearchForm({ ...imageSearchForm, provider: e.target.value })}
+                    >
+                      <option value="auto">Auto (Google API if configured, else Public)</option>
+                      <option value="serper">Serper.dev (Google Images API)</option>
+                      <option value="google_cse">Google Custom Search JSON API</option>
+                      <option value="serpapi">SerpAPI (Google Images)</option>
+                    </select>
                   </label>
-                )}
 
-                <button type="submit" className="pill-btn active" style={{ justifyContent: 'center', padding: 9 }}>
-                  Apply AI Brain Config
-                </button>
-              </form>
+                  {(imageSearchForm.provider === 'auto' || imageSearchForm.provider === 'serper') && (
+                    <label>
+                      Serper.dev API Key {snapshot?.imageSearch?.hasSerperKey ? '(Saved ✓)' : ''}
+                      <input
+                        type="password"
+                        value={imageSearchForm.serperApiKey}
+                        onChange={(e) => setImageSearchForm({ ...imageSearchForm, serperApiKey: e.target.value })}
+                        placeholder={snapshot?.imageSearch?.hasSerperKey ? 'Configured (enter to update)' : 'Paste X-API-KEY from serper.dev'}
+                      />
+                    </label>
+                  )}
+
+                  {(imageSearchForm.provider === 'auto' || imageSearchForm.provider === 'google_cse') && (
+                    <>
+                      <label>
+                        Google CSE API Key {snapshot?.imageSearch?.hasGoogleCse ? '(Saved ✓)' : ''}
+                        <input
+                          type="password"
+                          value={imageSearchForm.googleCseKey}
+                          onChange={(e) => setImageSearchForm({ ...imageSearchForm, googleCseKey: e.target.value })}
+                          placeholder="Google Cloud Custom Search Key"
+                        />
+                      </label>
+                      <label>
+                        Google CSE Search Engine ID (cx)
+                        <input
+                          value={imageSearchForm.googleCseCx}
+                          onChange={(e) => setImageSearchForm({ ...imageSearchForm, googleCseCx: e.target.value })}
+                          placeholder="Search Engine cx ID"
+                        />
+                      </label>
+                    </>
+                  )}
+
+                  {(imageSearchForm.provider === 'auto' || imageSearchForm.provider === 'serpapi') && (
+                    <label>
+                      SerpAPI Key {snapshot?.imageSearch?.hasSerpApiKey ? '(Saved ✓)' : ''}
+                      <input
+                        type="password"
+                        value={imageSearchForm.serpApiKey}
+                        onChange={(e) => setImageSearchForm({ ...imageSearchForm, serpApiKey: e.target.value })}
+                        placeholder="Paste SerpAPI key"
+                      />
+                    </label>
+                  )}
+
+                  <button type="submit" className="pill-btn active" style={{ justifyContent: 'center', padding: 9 }}>
+                    {imageConfigSaved ? 'Saved Google Image Config ✓' : 'Save Image Search Config'}
+                  </button>
+                </form>
+              </div>
             )}
           </div>
         </div>
@@ -1473,6 +1743,16 @@ export default function App() {
           </div>
         </div>
       )}
+
+      <AuthModal
+        open={authModalOpen}
+        reasonMessage={authReason}
+        onClose={() => {
+          setAuthModalOpen(false);
+          setAuthReason('');
+        }}
+        onAuthenticated={handleAuthenticated}
+      />
     </div>
   );
 }

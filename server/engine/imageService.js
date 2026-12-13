@@ -7,10 +7,87 @@
  * "give me 10 more" stay 100% locked onto the requested subject.
  */
 
+import fs from 'node:fs';
+import path from 'node:path';
 import { damerauLevenshtein, normalizeUserIntentText } from './languageService.js';
 
 const MIN_PREFERRED_HD_WIDTH = 1200;
 const MIN_ACCEPTABLE_WIDTH = 640;
+
+let configFilePath = null;
+let runtimeImageConfig = {
+  provider: 'auto', // 'auto' | 'serper' | 'google_cse' | 'serpapi'
+  serperApiKey: '',
+  googleCseKey: '',
+  googleCseCx: '',
+  serpApiKey: '',
+};
+
+export function setImageSearchConfigFile(filePath) {
+  configFilePath = filePath || null;
+  if (configFilePath && fs.existsSync(configFilePath)) {
+    try {
+      const saved = JSON.parse(fs.readFileSync(configFilePath, 'utf8'));
+      if (saved && typeof saved === 'object') {
+        runtimeImageConfig = { ...runtimeImageConfig, ...saved };
+      }
+    } catch {
+      // Ignore malformed config file
+    }
+  }
+}
+
+export function getEffectiveImageSearchConfig() {
+  return {
+    provider: runtimeImageConfig.provider || 'auto',
+    serperApiKey: process.env.SERPER_API_KEY || runtimeImageConfig.serperApiKey || '',
+    googleCseKey: process.env.GOOGLE_CSE_KEY || runtimeImageConfig.googleCseKey || '',
+    googleCseCx: process.env.GOOGLE_CSE_CX || runtimeImageConfig.googleCseCx || '',
+    serpApiKey: process.env.SERPAPI_KEY || runtimeImageConfig.serpApiKey || '',
+  };
+}
+
+export function getImageSearchPublicConfig() {
+  const cfg = getEffectiveImageSearchConfig();
+  const activeGoogle = Boolean(
+    cfg.serperApiKey || (cfg.googleCseKey && cfg.googleCseCx) || cfg.serpApiKey
+  );
+  return {
+    provider: cfg.provider,
+    hasSerperKey: Boolean(cfg.serperApiKey),
+    hasGoogleCse: Boolean(cfg.googleCseKey && cfg.googleCseCx),
+    hasSerpApiKey: Boolean(cfg.serpApiKey),
+    googleCseCx: cfg.googleCseCx || '',
+    liveGoogleActive: activeGoogle,
+  };
+}
+
+export function configureImageSearch(patch = {}) {
+  const next = { ...runtimeImageConfig };
+  if (patch.provider) next.provider = String(patch.provider);
+  if (patch.serperApiKey !== undefined && patch.serperApiKey !== '__KEEP__') {
+    next.serperApiKey = String(patch.serperApiKey).trim();
+  }
+  if (patch.googleCseKey !== undefined && patch.googleCseKey !== '__KEEP__') {
+    next.googleCseKey = String(patch.googleCseKey).trim();
+  }
+  if (patch.googleCseCx !== undefined) {
+    next.googleCseCx = String(patch.googleCseCx).trim();
+  }
+  if (patch.serpApiKey !== undefined && patch.serpApiKey !== '__KEEP__') {
+    next.serpApiKey = String(patch.serpApiKey).trim();
+  }
+  runtimeImageConfig = next;
+  if (configFilePath) {
+    try {
+      fs.mkdirSync(path.dirname(configFilePath), { recursive: true });
+      fs.writeFileSync(configFilePath, JSON.stringify(runtimeImageConfig, null, 2), 'utf8');
+    } catch {
+      // Non-fatal persistence error
+    }
+  }
+  return getImageSearchPublicConfig();
+}
 
 async function fetchJsonWithTimeout(url, timeoutMs = 5000) {
   const controller = new AbortController();
@@ -318,6 +395,138 @@ function buildFallbackSvgImage(query, variant = 0, count = 1) {
   return out;
 }
 
+async function searchSerperGoogleImages(query, limit = 10, pageOffset = 0, apiKey) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 6500);
+  try {
+    const resp = await fetch('https://google.serper.dev/images', {
+      method: 'POST',
+      signal: controller.signal,
+      headers: {
+        'X-API-KEY': apiKey,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        q: query,
+        num: Math.max(10, Math.min(30, limit * 2)),
+        page: pageOffset + 1,
+      }),
+    });
+    if (!resp.ok) throw new Error(`Serper HTTP ${resp.status}`);
+    const data = await resp.json();
+    const list = Array.isArray(data?.images) ? data.images : [];
+    const now = Date.now();
+    return list
+      .filter((it) => it?.imageUrl && !isBadImageTitle(it.title))
+      .map((it, idx) => {
+        const width = Number(it.imageWidth || 0);
+        const height = Number(it.imageHeight || 0);
+        return {
+          title: it.title || query,
+          url: it.imageUrl,
+          thumbUrl: it.thumbnailUrl || it.imageUrl,
+          width,
+          height,
+          timestampMs: now - idx * 1000,
+          hd: width >= MIN_PREFERRED_HD_WIDTH || height >= 720 || !width,
+          forcedRelevance: 1.0,
+          googleRank: idx + 1,
+          source: 'Google Images (Live)',
+        };
+      });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function searchGoogleCustomSearchImages(query, limit = 10, pageOffset = 0, apiKey, cx) {
+  const start = 1 + pageOffset * 10;
+  const num = Math.max(1, Math.min(10, limit));
+  const url =
+    `https://www.googleapis.com/customsearch/v1?key=${encodeURIComponent(apiKey)}` +
+    `&cx=${encodeURIComponent(cx)}&q=${encodeURIComponent(query)}` +
+    `&searchType=image&num=${num}&start=${start}&safe=active`;
+  const data = await fetchJsonWithTimeout(url, 6500);
+  const items = Array.isArray(data?.items) ? data.items : [];
+  const now = Date.now();
+  return items
+    .filter((it) => it?.link && !isBadImageTitle(it.title))
+    .map((it, idx) => {
+      const width = Number(it.image?.width || 0);
+      const height = Number(it.image?.height || 0);
+      return {
+        title: it.title || query,
+        url: it.link,
+        thumbUrl: it.image?.thumbnailLink || it.link,
+        width,
+        height,
+        timestampMs: now - idx * 1000,
+        hd: width >= MIN_PREFERRED_HD_WIDTH || height >= 720 || !width,
+        forcedRelevance: 1.0,
+        googleRank: idx + 1,
+        source: 'Google Custom Search API',
+      };
+    });
+}
+
+async function searchSerpApiGoogleImages(query, pageOffset = 0, apiKey) {
+  const url =
+    `https://serpapi.com/search.json?engine=google_images` +
+    `&q=${encodeURIComponent(query)}&ijn=${pageOffset}&api_key=${encodeURIComponent(apiKey)}`;
+  const data = await fetchJsonWithTimeout(url, 7000);
+  const items = Array.isArray(data?.images_results) ? data.images_results : [];
+  const now = Date.now();
+  return items
+    .filter((it) => (it?.original || it?.thumbnail) && !isBadImageTitle(it.title))
+    .map((it, idx) => {
+      const width = Number(it.original_width || 0);
+      const height = Number(it.original_height || 0);
+      return {
+        title: it.title || query,
+        url: it.original || it.thumbnail,
+        thumbUrl: it.thumbnail || it.original,
+        width,
+        height,
+        timestampMs: now - idx * 1000,
+        hd: width >= MIN_PREFERRED_HD_WIDTH || height >= 720 || !width,
+        forcedRelevance: 1.0,
+        googleRank: idx + 1,
+        source: 'Google Images (SerpAPI)',
+      };
+    });
+}
+
+export async function searchGoogleApiImages(query, limit = 10, pageOffset = 0, cfgOverride = null) {
+  const cfg = cfgOverride || getEffectiveImageSearchConfig();
+  const pref = cfg.provider || 'auto';
+
+  if ((pref === 'serper' || pref === 'auto') && cfg.serperApiKey) {
+    try {
+      const res = await searchSerperGoogleImages(query, limit, pageOffset, cfg.serperApiKey);
+      if (res.length > 0) return res;
+    } catch {
+      // fall through
+    }
+  }
+  if ((pref === 'google_cse' || pref === 'auto') && cfg.googleCseKey && cfg.googleCseCx) {
+    try {
+      const res = await searchGoogleCustomSearchImages(query, limit, pageOffset, cfg.googleCseKey, cfg.googleCseCx);
+      if (res.length > 0) return res;
+    } catch {
+      // fall through
+    }
+  }
+  if ((pref === 'serpapi' || pref === 'auto') && cfg.serpApiKey) {
+    try {
+      const res = await searchSerpApiGoogleImages(query, pageOffset, cfg.serpApiKey);
+      if (res.length > 0) return res;
+    } catch {
+      // fall through
+    }
+  }
+  return [];
+}
+
 export async function searchImages(
   query,
   { limit = 1, excludeUrls = [], pageOffset = 0, useNetwork = true } = {}
@@ -328,33 +537,43 @@ export async function searchImages(
   const collected = [];
 
   if (useNetwork) {
-    const fetchTarget = Math.max(8, targetCount * 2);
-    const wikiPage = 1 + Math.floor(pageOffset / 3);
-    const commonsOffset = pageOffset * 8;
-    const settled = await Promise.allSettled([
-      searchWikimediaImages(cleanQuery, fetchTarget, commonsOffset),
-      searchWikipediaPageImages(cleanQuery, fetchTarget),
-      searchOpenverseImages(cleanQuery, fetchTarget, wikiPage),
-    ]);
-    for (const res of settled) {
-      if (res.status === 'fulfilled' && Array.isArray(res.value)) {
-        collected.push(...res.value);
-      }
+    // 1. Try configured live Google Images API first (Serper / Google CSE / SerpAPI) for real-time latest images
+    const googleApiResults = await searchGoogleApiImages(cleanQuery, targetCount, pageOffset);
+    if (googleApiResults.length > 0) {
+      collected.push(...googleApiResults);
     }
 
-    // If user misspelled entity name (e.g. "albrt einstin", "sadie sinnk") and zero images found, auto-correct via Wikipedia suggestion
-    if (collected.length === 0) {
-      const suggestion = await fetchSpellingSuggestion(cleanQuery);
-      if (suggestion && suggestion.toLowerCase() !== cleanQuery.toLowerCase()) {
-        cleanQuery = suggestion;
-        const retrySettled = await Promise.allSettled([
-          searchWikimediaImages(cleanQuery, fetchTarget, commonsOffset),
-          searchWikipediaPageImages(cleanQuery, fetchTarget),
-          searchOpenverseImages(cleanQuery, fetchTarget, wikiPage),
-        ]);
-        for (const res of retrySettled) {
-          if (res.status === 'fulfilled' && Array.isArray(res.value)) {
-            collected.push(...res.value);
+    // 2. Supplement or fall back to Wikimedia Commons, Wikipedia, and Openverse if needed
+    const remainingNeeded = googleApiResults.filter((g) => !excludedSet.has(g.url)).length < targetCount;
+    if (remainingNeeded) {
+      const fetchTarget = Math.max(8, targetCount * 2);
+      const wikiPage = 1 + Math.floor(pageOffset / 3);
+      const commonsOffset = pageOffset * 8;
+      const settled = await Promise.allSettled([
+        searchWikimediaImages(cleanQuery, fetchTarget, commonsOffset),
+        searchWikipediaPageImages(cleanQuery, fetchTarget),
+        searchOpenverseImages(cleanQuery, fetchTarget, wikiPage),
+      ]);
+      for (const res of settled) {
+        if (res.status === 'fulfilled' && Array.isArray(res.value)) {
+          collected.push(...res.value);
+        }
+      }
+
+      // If user misspelled entity name (e.g. "albrt einstin", "sadie sinnk") and zero images found, auto-correct via Wikipedia suggestion
+      if (collected.length === 0) {
+        const suggestion = await fetchSpellingSuggestion(cleanQuery);
+        if (suggestion && suggestion.toLowerCase() !== cleanQuery.toLowerCase()) {
+          cleanQuery = suggestion;
+          const retrySettled = await Promise.allSettled([
+            searchWikimediaImages(cleanQuery, fetchTarget, commonsOffset),
+            searchWikipediaPageImages(cleanQuery, fetchTarget),
+            searchOpenverseImages(cleanQuery, fetchTarget, wikiPage),
+          ]);
+          for (const res of retrySettled) {
+            if (res.status === 'fulfilled' && Array.isArray(res.value)) {
+              collected.push(...res.value);
+            }
           }
         }
       }
@@ -375,6 +594,10 @@ export async function searchImages(
   const relevantOnly = scored.filter((img) => img.relevance >= minRelevance);
 
   relevantOnly.sort((a, b) => {
+    const gDiff = Number(Boolean(b.googleRank)) - Number(Boolean(a.googleRank));
+    if (gDiff !== 0) return gDiff;
+    if (a.googleRank && b.googleRank) return a.googleRank - b.googleRank;
+
     if (Math.abs(b.relevance - a.relevance) > 0.2) return b.relevance - a.relevance;
 
     const hdDiff = Number(Boolean(b.hd)) - Number(Boolean(a.hd));

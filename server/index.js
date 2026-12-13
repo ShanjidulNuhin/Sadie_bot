@@ -5,17 +5,79 @@ import express from 'express';
 import { WebSocketServer } from 'ws';
 import { HumanAgent } from './engine/humanAgent.js';
 import { createZipBuffer, fetchImageBuffer, sanitizeFilename } from './engine/imageDownload.js';
+import { AuthStore } from './engine/authStore.js';
+import {
+  configureImageSearch,
+  getImageSearchPublicConfig,
+  setImageSearchConfigFile,
+} from './engine/imageService.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const rootDir = path.resolve(__dirname, '..');
 const dataDir = path.join(rootDir, 'data');
 
-export function createServerApp() {
+export function createServerApp({ customDataDir } = {}) {
+  const activeDataDir = customDataDir || dataDir;
   const app = express();
   app.use(express.json({ limit: '10mb' }));
 
-  const agent = new HumanAgent({ dataDir });
+  const auth = new AuthStore({
+    usersFilePath: path.join(activeDataDir, 'users.json'),
+    sessionsFilePath: path.join(activeDataDir, 'sessions.json'),
+  });
+  setImageSearchConfigFile(path.join(activeDataDir, 'image-search.json'));
+
+  const getTokenFromReq = (req) => {
+    const headerTok = req.headers['x-auth-token'];
+    if (headerTok) return String(headerTok);
+    const bearer = req.headers.authorization;
+    if (bearer && /^Bearer\s+/i.test(bearer)) return bearer.replace(/^Bearer\s+/i, '').trim();
+    if (req.query?.token) return String(req.query.token);
+    return '';
+  };
+
+  const getAuthSession = (req) => auth.getSession(getTokenFromReq(req));
+
+  const agent = new HumanAgent({ dataDir: activeDataDir });
   agent.startLoop();
+
+  // Auth endpoints
+  app.get('/api/auth/me', (req, res) => {
+    const session = getAuthSession(req);
+    res.json({
+      authenticated: Boolean(session),
+      user: session,
+    });
+  });
+
+  app.post('/api/auth/signup', (req, res) => {
+    const result = auth.signup(req.body || {});
+    if (!result.ok) return res.status(400).json({ error: result.error });
+    res.json(result);
+  });
+
+  app.post('/api/auth/login', (req, res) => {
+    const result = auth.loginWithPassword(req.body || {});
+    if (!result.ok) return res.status(401).json({ error: result.error });
+    res.json(result);
+  });
+
+  app.post('/api/auth/google/verify', async (req, res) => {
+    const result = await auth.verifyGoogleAccount(req.body || {});
+    if (!result.ok) return res.status(400).json({ error: result.error });
+    res.json(result);
+  });
+
+  app.post('/api/auth/guest', (_req, res) => {
+    const result = auth.loginAsGuest();
+    res.json(result);
+  });
+
+  app.post('/api/auth/logout', (req, res) => {
+    const tok = getTokenFromReq(req);
+    auth.logout(tok);
+    res.json({ ok: true });
+  });
 
   // REST API endpoints
   app.get('/api/health', (_req, res) => {
@@ -32,7 +94,10 @@ export function createServerApp() {
       if (!message || !String(message).trim()) {
         return res.status(400).json({ error: 'message is required' });
       }
-      const result = await agent.receiveUserMessage(message);
+      const session = getAuthSession(req);
+      const result = await agent.receiveUserMessage(message, {
+        userRole: session?.role || 'user',
+      });
       res.json(result);
     } catch (err) {
       res.status(500).json({ error: err.message });
@@ -62,6 +127,22 @@ export function createServerApp() {
     agent.addThought(`Switched cognitive adapter to ${agent.brain.provider} (${agent.brain.getEffectiveModel()}).`, 'system');
     agent.broadcastState();
     res.json(agent.brain.getPublicConfig());
+  });
+
+  app.get('/api/image-search/config', (_req, res) => {
+    res.json(getImageSearchPublicConfig());
+  });
+
+  app.post('/api/image-search/config', (req, res) => {
+    const config = configureImageSearch(req.body || {});
+    agent.addThought(
+      config.liveGoogleActive
+        ? `Enabled live Google Image Search API (${config.provider}).`
+        : 'Updated Image Search configuration.',
+      'system'
+    );
+    agent.broadcastState();
+    res.json(config);
   });
 
   app.post('/api/simulate', (req, res) => {
@@ -182,6 +263,13 @@ export function createServerApp() {
 
   app.get('/api/image/download', async (req, res) => {
     try {
+      const session = getAuthSession(req);
+      if (session?.role === 'guest') {
+        return res.status(403).json({
+          error: 'Guest accounts cannot download images. Please login.',
+          requiresLogin: true,
+        });
+      }
       const targetUrl = req.query.url;
       const requestedName = req.query.filename || 'image';
       if (!targetUrl) {
@@ -201,6 +289,13 @@ export function createServerApp() {
 
   app.post('/api/images/download-zip', async (req, res) => {
     try {
+      const session = getAuthSession(req);
+      if (session?.role === 'guest') {
+        return res.status(403).json({
+          error: 'Guest accounts cannot download images. Please login.',
+          requiresLogin: true,
+        });
+      }
       const { images, zipName } = req.body || {};
       if (!Array.isArray(images) || images.length === 0) {
         return res.status(400).json({ error: 'images array is required' });
