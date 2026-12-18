@@ -21,6 +21,16 @@ function normalizeEmail(email) {
   return String(email || '').trim().toLowerCase();
 }
 
+function normalizeGender(gender) {
+  const raw = String(gender || '').trim().toLowerCase();
+  if (!raw) return '';
+  if (raw === 'male' || raw === 'm') return 'Male';
+  if (raw === 'female' || raw === 'f') return 'Female';
+  if (raw === 'other') return 'Other';
+  if (raw === 'prefer not to say' || raw === 'prefer_not_to_say') return 'Prefer not to say';
+  return '';
+}
+
 function isAllowedSignupEmail(email) {
   return /^[^\s@]+@(gmail\.com|yahoo\.com)$/i.test(normalizeEmail(email));
 }
@@ -116,6 +126,8 @@ export class AuthStore {
       name: user.name,
       username: user.username || '',
       email: user.email || '',
+      dateOfBirth: user.dateOfBirth || null,
+      gender: user.gender || '',
       role: user.role || 'user',
       provider: user.provider || 'local',
     };
@@ -126,7 +138,21 @@ export class AuthStore {
 
   getSession(token) {
     if (!token) return null;
-    return this.sessions.get(String(token)) || null;
+    const session = this.sessions.get(String(token)) || null;
+    if (!session) return null;
+    if (session.role === 'user' && session.provider === 'local') {
+      const user = this.users.find((u) => u.id === session.id);
+      if (!user) return null;
+      return {
+        ...session,
+        name: user.name,
+        username: user.username || '',
+        email: user.email || '',
+        dateOfBirth: user.dateOfBirth || null,
+        gender: user.gender || '',
+      };
+    }
+    return session;
   }
 
   logout(token) {
@@ -136,13 +162,35 @@ export class AuthStore {
     return removed;
   }
 
-  signup({ name, dateOfBirth, email, password, confirmPassword }) {
+  deleteAccount(token) {
+    const session = this.getSession(token);
+    if (!session) {
+      return { ok: false, error: 'Not signed in' };
+    }
+    const targetId = session.id;
+    const beforeLen = this.users.length;
+    this.users = this.users.filter((u) => u.id !== targetId);
+    if (this.users.length !== beforeLen) {
+      this.saveUsers();
+    }
+    for (const [tok, sess] of Array.from(this.sessions.entries())) {
+      if (tok === String(token) || (sess && sess.id === targetId)) {
+        this.sessions.delete(tok);
+      }
+    }
+    this.saveSessions();
+    return { ok: true, deletedUserId: targetId };
+  }
+
+  signup({ name, gender, dateOfBirth, email, password, confirmPassword }) {
     const cleanName = String(name || '').trim();
+    const cleanGender = normalizeGender(gender);
     const cleanDob = String(dateOfBirth || '').trim();
     const cleanEmail = normalizeEmail(email);
     const rawPassword = String(password || '');
 
     if (!cleanName) return { ok: false, error: 'Full name is required' };
+    if (!cleanGender) return { ok: false, error: 'Please select a gender' };
     if (!cleanDob || !/^\d{4}-\d{2}-\d{2}$/.test(cleanDob)) {
       return { ok: false, error: 'Valid date of birth is required' };
     }
@@ -165,6 +213,7 @@ export class AuthStore {
     const newUser = {
       id: `usr_${Date.now().toString(36)}_${crypto.randomBytes(3).toString('hex')}`,
       name: cleanName,
+      gender: cleanGender,
       dateOfBirth: cleanDob,
       username,
       email: cleanEmail,
@@ -181,6 +230,8 @@ export class AuthStore {
       ok: true,
       email: newUser.email,
       username: newUser.username,
+      gender: newUser.gender,
+      dateOfBirth: newUser.dateOfBirth,
     };
   }
 

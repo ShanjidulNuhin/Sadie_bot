@@ -1,10 +1,11 @@
 import React, { useState } from 'react';
-import { ArrowLeft, Calendar, Eye, EyeOff, Lock, LogIn, Mail, User, UserPlus } from 'lucide-react';
+import { ArrowLeft, Calendar, Eye, EyeOff, Lock, LogIn, Mail, User, UserPlus, Users } from 'lucide-react';
 
 const ALLOWED_EMAIL_RE = /^[^\s@]+@(gmail\.com|yahoo\.com)$/i;
 
 export default function RegisterPage({ onRegistered, onGoLogin, onBackHome }) {
   const [name, setName] = useState('');
+  const [gender, setGender] = useState('');
   const [dateOfBirth, setDateOfBirth] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -23,6 +24,10 @@ export default function RegisterPage({ onRegistered, onGoLogin, onBackHome }) {
 
     if (!cleanName) {
       setError('Full name is required');
+      return;
+    }
+    if (!gender) {
+      setError('Please select a gender');
       return;
     }
     if (!dateOfBirth) {
@@ -49,6 +54,7 @@ export default function RegisterPage({ onRegistered, onGoLogin, onBackHome }) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           name: cleanName,
+          gender,
           dateOfBirth,
           email: cleanEmail,
           password,
@@ -109,6 +115,26 @@ export default function RegisterPage({ onRegistered, onGoLogin, onBackHome }) {
                   required
                   autoFocus
                 />
+              </div>
+            </label>
+
+            <label className="auth-label">
+              Gender
+              <div className="auth-input-wrap">
+                <Users size={15} />
+                <select
+                  value={gender}
+                  onChange={(e) => setGender(e.target.value)}
+                  required
+                >
+                  <option value="" disabled>
+                    Select gender
+                  </option>
+                  <option value="Male">Male</option>
+                  <option value="Female">Female</option>
+                  <option value="Other">Other</option>
+                  <option value="Prefer not to say">Prefer not to say</option>
+                </select>
               </div>
             </label>
 

@@ -9,6 +9,11 @@ import { searchAcademicPapers } from './researchService.js';
 import { getImageSearchPublicConfig, searchImages } from './imageService.js';
 import { lookupKnowledge, parseKnowledgeQuery } from './knowledgeService.js';
 import {
+  calculateAge,
+  detectBirthdayOrAgeQuery,
+  formatBirthDateWithMonth,
+} from './birthdayUtils.js';
+import {
   extractNumberValue,
   localizeReplyText,
   understandUserInput,
@@ -223,6 +228,24 @@ export class HumanAgent extends EventEmitter {
     return result;
   }
 
+  deleteAllData() {
+    this.abortFlag = true;
+    this.state.currentTask = null;
+    this.state.activity = 'awake_idle';
+    const fresh = this.chatStore.createEmptySession('New Chat');
+    this.chatStore.sessions = [fresh];
+    this.chatStore.activeChatId = fresh.id;
+    this.chatStore.save();
+    this.hydrateFromSession(fresh);
+    this.memory.episodic = [];
+    this.memory.semantic = [];
+    this.memory.seedInitialMemories();
+    this.memory.save();
+    this.addThought('Cleared all chats, notes, memories, and account profile data.', 'system');
+    this.broadcastState();
+    return { ok: true };
+  }
+
   broadcastState() {
     this.syncActiveSession();
     this.emit('snapshot', this.getFullSnapshot());
@@ -250,7 +273,7 @@ export class HumanAgent extends EventEmitter {
   /**
    * Handle a message or task request from the user
    */
-  async receiveUserMessage(text, { userRole = 'user' } = {}) {
+  async receiveUserMessage(text, { userRole = 'user', userProfile = undefined } = {}) {
     const clean = String(text || '').trim();
     if (!clean) return null;
 
@@ -527,6 +550,65 @@ export class HumanAgent extends EventEmitter {
       const replyMsg = this.addChatMessage('human', replyText);
       this.broadcastState();
       return { reply: replyMsg, awaitingCount: true, topic };
+    }
+
+    // Birth date & Age recall from user's remembered profile
+    const birthdayIntent = detectBirthdayOrAgeQuery(normalizedClean);
+    if (birthdayIntent) {
+      const rememberedDob =
+        userProfile?.dateOfBirth ||
+        (userProfile === undefined
+          ? this.memory.semantic.find((s) => s.key === 'user_dob')?.value
+          : null) ||
+        null;
+
+      this.state.activity = 'awake_idle';
+
+      if (birthdayIntent === 'age') {
+        if (rememberedDob) {
+          const age = calculateAge(rememberedDob);
+          if (age !== null) {
+            const replyText =
+              userLang && userLang !== 'en'
+                ? await localizeReplyText(`You are ${age} years old.`, userLang)
+                : `You are ${age} years old.`;
+            this.addThought(`Calculated user's age (${age} years) from saved birth date.`, 'reasoning');
+            const replyMsg = this.addChatMessage('human', replyText);
+            this.broadcastState();
+            return { reply: replyMsg, age, birthDate: rememberedDob };
+          }
+        }
+        const noDobAge = await localizeReplyText(
+          "I don't have your birth date saved right now, so I can't calculate your age. Please register or sign in with an account that has your date of birth.",
+          userLang
+        );
+        const replyMsg = this.addChatMessage('human', noDobAge);
+        this.broadcastState();
+        return { reply: replyMsg, age: null };
+      }
+
+      if (birthdayIntent === 'birthdate') {
+        if (rememberedDob) {
+          const formatted = formatBirthDateWithMonth(rememberedDob);
+          if (formatted) {
+            const replyText =
+              userLang && userLang !== 'en'
+                ? await localizeReplyText(`Your birth date is ${formatted}.`, userLang)
+                : `Your birth date is ${formatted}.`;
+            this.addThought(`Recalled user's saved birth date (${formatted}).`, 'reasoning');
+            const replyMsg = this.addChatMessage('human', replyText);
+            this.broadcastState();
+            return { reply: replyMsg, birthDate: rememberedDob, formattedBirthDate: formatted };
+          }
+        }
+        const noDobReply = await localizeReplyText(
+          "I don't have your birth date saved right now. Please sign in with a registered account.",
+          userLang
+        );
+        const replyMsg = this.addChatMessage('human', noDobReply);
+        this.broadcastState();
+        return { reply: replyMsg, birthDate: null };
+      }
     }
 
     const memories = this.memory.recall(normalizedClean, 6);

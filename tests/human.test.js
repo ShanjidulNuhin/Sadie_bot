@@ -18,6 +18,12 @@ import { createZipBuffer, decodeDataImageUri, fetchImageBuffer } from '../server
 import { createServerApp } from '../server/index.js';
 import { extractNumberValue, normalizeUserIntentText } from '../server/engine/languageService.js';
 import {
+  calculateAge,
+  detectBirthdayOrAgeQuery,
+  formatBirthDateWithMonth,
+  isBirthdayToday,
+} from '../server/engine/birthdayUtils.js';
+import {
   extractRelevantAnswerFromHtml,
   extractRequestedCount,
   formatToTwoLines,
@@ -763,6 +769,7 @@ test('Registration (@gmail/@yahoo, DOB, 6+ password), Sign In ("Invalid mail or 
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         name: 'Sarah Khan',
+        gender: 'Female',
         dateOfBirth: '2001-05-14',
         email: 'sarah@example.com',
         password: 'secret123',
@@ -777,6 +784,7 @@ test('Registration (@gmail/@yahoo, DOB, 6+ password), Sign In ("Invalid mail or 
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         name: 'Sarah Khan',
+        gender: 'Female',
         dateOfBirth: '2001-05-14',
         email: 'sarah@gmail.com',
         password: '12345',
@@ -785,12 +793,13 @@ test('Registration (@gmail/@yahoo, DOB, 6+ password), Sign In ("Invalid mail or 
     });
     assert.equal(shortPassRes.status, 400);
 
-    // 1c. Reject mismatched confirmPassword and missing DOB
+    // 1c. Reject mismatched confirmPassword, missing DOB, and missing gender
     const mismatchPassRes = await fetch(`${base}/api/auth/signup`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         name: 'Sarah Khan',
+        gender: 'Female',
         dateOfBirth: '2001-05-14',
         email: 'sarah@yahoo.com',
         password: 'secret123',
@@ -804,6 +813,7 @@ test('Registration (@gmail/@yahoo, DOB, 6+ password), Sign In ("Invalid mail or 
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         name: 'Sarah Khan',
+        gender: 'Female',
         email: 'sarah@yahoo.com',
         password: 'secret123',
         confirmPassword: 'secret123',
@@ -811,12 +821,26 @@ test('Registration (@gmail/@yahoo, DOB, 6+ password), Sign In ("Invalid mail or 
     });
     assert.equal(noDobRes.status, 400);
 
+    const noGenderRes = await fetch(`${base}/api/auth/signup`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name: 'Sarah Khan',
+        dateOfBirth: '2001-05-14',
+        email: 'sarah@yahoo.com',
+        password: 'secret123',
+        confirmPassword: 'secret123',
+      }),
+    });
+    assert.equal(noGenderRes.status, 400);
+
     // 1d. Valid registration creates account (redirects to Sign In page; no session token issued yet)
     const signupRes = await fetch(`${base}/api/auth/signup`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         name: 'Sarah Khan',
+        gender: 'Female',
         dateOfBirth: '2001-05-14',
         email: 'sarah@gmail.com',
         password: 'secret123',
@@ -827,6 +851,7 @@ test('Registration (@gmail/@yahoo, DOB, 6+ password), Sign In ("Invalid mail or 
     const signupJson = await signupRes.json();
     assert.equal(signupJson.ok, true);
     assert.equal(signupJson.email, 'sarah@gmail.com');
+    assert.equal(signupJson.gender, 'Female');
     assert.equal(signupJson.token, undefined);
 
     // 2. Login mismatch returns exact "Invalid mail or password"
@@ -946,5 +971,105 @@ test('Google Image Search API configuration persists cleanly and reports live st
     agent.stopLoop();
     await new Promise((resolve) => server.close(resolve));
     fs.rmSync(tmpData, { recursive: true, force: true });
+  }
+});
+
+test('Birthday memory, birth date with month reply, "You are age years old" reply, and account deletion work cleanly', async () => {
+  assert.equal(formatBirthDateWithMonth('2001-05-14'), 'May 14, 2001');
+  assert.equal(calculateAge('2001-05-14', new Date(2026, 4, 13)), 24);
+  assert.equal(calculateAge('2001-05-14', new Date(2026, 4, 14)), 25);
+  assert.equal(isBirthdayToday('2001-05-14', new Date(2026, 4, 14)), true);
+  assert.equal(isBirthdayToday('2001-05-14', new Date(2026, 4, 15)), false);
+  assert.equal(detectBirthdayOrAgeQuery('what is my birth date'), 'birthdate');
+  assert.equal(detectBirthdayOrAgeQuery('what is my age'), 'age');
+  assert.equal(detectBirthdayOrAgeQuery('how old is sadie sink'), null);
+
+  const tmpData = fs.mkdtempSync(path.join(os.tmpdir(), 'vh-bday-'));
+  const prevOffline = process.env.VIEWLIKE_OFFLINE;
+  process.env.VIEWLIKE_OFFLINE = '1';
+  const { app, agent } = createServerApp({ customDataDir: tmpData });
+  const server = app.listen(0);
+  const { port } = server.address();
+
+  try {
+    const base = `http://127.0.0.1:${port}`;
+    const now = new Date();
+    const mm = String(now.getMonth() + 1).padStart(2, '0');
+    const dd = String(now.getDate()).padStart(2, '0');
+    const birthYear = now.getFullYear() - 23;
+    const todayDob = `${birthYear}-${mm}-${dd}`;
+
+    const reg = await fetch(`${base}/api/auth/signup`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name: 'Ayman',
+        gender: 'Male',
+        dateOfBirth: todayDob,
+        email: 'ayman@yahoo.com',
+        password: 'mypassword',
+        confirmPassword: 'mypassword',
+      }),
+    });
+    assert.equal(reg.status, 200);
+
+    const login = await fetch(`${base}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ identifier: 'ayman@yahoo.com', password: 'mypassword' }),
+    });
+    const loginJson = await login.json();
+    assert.equal(login.status, 200);
+    assert.equal(loginJson.user.dateOfBirth, todayDob);
+    assert.equal(loginJson.user.gender, 'Male');
+    assert.equal(isBirthdayToday(loginJson.user.dateOfBirth), true);
+
+    const token = loginJson.token;
+
+    // Ask birth date -> replies with birth date and month name
+    const dobChat = await fetch(`${base}/api/chat`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-auth-token': token },
+      body: JSON.stringify({ message: 'what is my birth date?' }),
+    });
+    const dobChatJson = await dobChat.json();
+    assert.ok(dobChatJson.reply.text.includes(formatBirthDateWithMonth(todayDob)));
+
+    // Ask age -> replies exactly "You are <age> years old."
+    const ageChat = await fetch(`${base}/api/chat`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-auth-token': token },
+      body: JSON.stringify({ message: 'what is my age?' }),
+    });
+    const ageChatJson = await ageChat.json();
+    assert.equal(ageChatJson.reply.text, 'You are 23 years old.');
+
+    // Delete account permanently clears DOB/session/data
+    const delRes = await fetch(`${base}/api/auth/account`, {
+      method: 'DELETE',
+      headers: { 'x-auth-token': token },
+    });
+    assert.equal(delRes.status, 200);
+
+    const meAfter = await fetch(`${base}/api/auth/me`, {
+      headers: { 'x-auth-token': token },
+    });
+    const meJson = await meAfter.json();
+    assert.equal(meJson.authenticated, false);
+    assert.equal(meJson.user, null);
+
+    const dobAfterDelete = await fetch(`${base}/api/chat`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-auth-token': token },
+      body: JSON.stringify({ message: 'what is my age?' }),
+    });
+    const dobAfterJson = await dobAfterDelete.json();
+    assert.match(dobAfterJson.reply.text, /don't have your birth date saved/i);
+  } finally {
+    agent.stopLoop();
+    await new Promise((resolve) => server.close(resolve));
+    fs.rmSync(tmpData, { recursive: true, force: true });
+    if (prevOffline === undefined) delete process.env.VIEWLIKE_OFFLINE;
+    else process.env.VIEWLIKE_OFFLINE = prevOffline;
   }
 });

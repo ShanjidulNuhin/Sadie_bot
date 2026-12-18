@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
   BookOpen,
@@ -17,6 +17,7 @@ import {
   Mic,
   MicOff,
   Moon,
+  PartyPopper,
   Plus,
   Search,
   Send,
@@ -35,6 +36,42 @@ import Avatar from './components/Avatar.jsx';
 import BrowserViewport from './components/BrowserViewport.jsx';
 import LoginPage from './components/LoginPage.jsx';
 import RegisterPage from './components/RegisterPage.jsx';
+import BirthdayCelebration from './components/BirthdayCelebration.jsx';
+
+const BIRTHDAY_MONTHS = [
+  'January', 'February', 'March', 'April', 'May', 'June',
+  'July', 'August', 'September', 'October', 'November', 'December',
+];
+
+function getLocalDateKey(now = new Date()) {
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+function getBirthdayDetailsForUser(user, now = new Date()) {
+  const dob = String(user?.dateOfBirth || '').trim();
+  const match = dob.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!match) {
+    return { isBirthday: false, age: null, birthDateFormatted: '', todayKey: getLocalDateKey(now) };
+  }
+  const year = parseInt(match[1], 10);
+  const month = parseInt(match[2], 10);
+  const day = parseInt(match[3], 10);
+  const isBirthday = year <= now.getFullYear() && now.getMonth() + 1 === month && now.getDate() === day;
+  let age = now.getFullYear() - year;
+  if (now.getMonth() + 1 < month || (now.getMonth() + 1 === month && now.getDate() < day)) {
+    age -= 1;
+  }
+  const birthDateFormatted = `${BIRTHDAY_MONTHS[month - 1] || ''} ${day}, ${year}`.trim();
+  return {
+    isBirthday,
+    age: Math.max(0, age),
+    birthDateFormatted,
+    todayKey: getLocalDateKey(now),
+  };
+}
 
 function getPageFromHash() {
   if (typeof window === 'undefined') return 'app';
@@ -126,6 +163,49 @@ export default function App() {
   const [authReason, setAuthReason] = useState('');
   const [authSuccessNotice, setAuthSuccessNotice] = useState('');
   const [prefillLoginEmail, setPrefillLoginEmail] = useState('');
+  const [birthdayOverlayOpen, setBirthdayOverlayOpen] = useState(false);
+  const [partyModeEnabled, setPartyModeEnabled] = useState(false);
+  const [deleteAccountConfirmOpen, setDeleteAccountConfirmOpen] = useState(false);
+
+  const birthdayInfo = useMemo(() => getBirthdayDetailsForUser(authUser), [authUser]);
+
+  const partyConfettiDots = useMemo(
+    () =>
+      Array.from({ length: 18 }, (_, i) => ({
+        id: i,
+        left: `${(i * 5.6 + 2) % 97}%`,
+        delay: `${(i % 6) * 0.65}s`,
+        duration: `${5 + (i % 4) * 1.1}s`,
+        color: ['#f472b6', '#facc15', '#22d3ee', '#a78bfa', '#34d399'][i % 5],
+        size: 6 + (i % 3) * 3,
+      })),
+    []
+  );
+
+  const activateBirthdayStateForUser = (user, { forceOverlay = false } = {}) => {
+    const info = getBirthdayDetailsForUser(user);
+    if (!user || !info.isBirthday) {
+      setBirthdayOverlayOpen(false);
+      setPartyModeEnabled(false);
+      return;
+    }
+    const partyKey = `vh_party_mode_${user.id}_${info.todayKey}`;
+    const seenKey = `vh_bday_seen_${user.id}_${info.todayKey}`;
+    if (forceOverlay) {
+      localStorage.setItem(partyKey, 'on');
+      setPartyModeEnabled(true);
+      setBirthdayOverlayOpen(true);
+      return;
+    }
+    const savedParty = localStorage.getItem(partyKey);
+    const alreadySeen = Boolean(localStorage.getItem(seenKey));
+    setPartyModeEnabled(savedParty !== 'off');
+    if (!alreadySeen) {
+      localStorage.setItem(partyKey, 'on');
+      setPartyModeEnabled(true);
+      setBirthdayOverlayOpen(true);
+    }
+  };
 
   useEffect(() => {
     const onHashChange = () => {
@@ -190,10 +270,13 @@ export default function App() {
       .then((data) => {
         if (data?.authenticated && data?.user) {
           setAuthUser(data.user);
+          activateBirthdayStateForUser(data.user, { forceOverlay: false });
         } else if (savedTok) {
           localStorage.removeItem('vh_auth_token');
           setAuthToken('');
           setAuthUser(null);
+          setBirthdayOverlayOpen(false);
+          setPartyModeEnabled(false);
         }
       })
       .catch(() => {});
@@ -370,6 +453,7 @@ export default function App() {
     setAuthReason('');
     setAuthSuccessNotice('');
     navigateToPage('app');
+    activateBirthdayStateForUser(user, { forceOverlay: true });
   };
 
   const handleLogout = async () => {
@@ -384,6 +468,49 @@ export default function App() {
     localStorage.removeItem('vh_auth_token');
     setAuthToken('');
     setAuthUser(null);
+    setBirthdayOverlayOpen(false);
+    setPartyModeEnabled(false);
+  };
+
+  const dismissBirthdayOverlay = () => {
+    if (authUser && birthdayInfo.isBirthday) {
+      const seenKey = `vh_bday_seen_${authUser.id}_${birthdayInfo.todayKey}`;
+      const partyKey = `vh_party_mode_${authUser.id}_${birthdayInfo.todayKey}`;
+      localStorage.setItem(seenKey, '1');
+      localStorage.setItem(partyKey, 'on');
+      setPartyModeEnabled(true);
+    }
+    setBirthdayOverlayOpen(false);
+  };
+
+  const togglePartyMode = () => {
+    if (!authUser || !birthdayInfo.isBirthday) return;
+    const next = !partyModeEnabled;
+    const partyKey = `vh_party_mode_${authUser.id}_${birthdayInfo.todayKey}`;
+    localStorage.setItem(partyKey, next ? 'on' : 'off');
+    setPartyModeEnabled(next);
+  };
+
+  const confirmDeleteAccount = async () => {
+    setDeleteAccountConfirmOpen(false);
+    try {
+      await fetch('/api/auth/account', {
+        method: 'DELETE',
+        headers: authToken ? { 'x-auth-token': authToken } : {},
+      });
+    } catch {
+      // ignore network error
+    }
+    if (authUser) {
+      const todayKey = getLocalDateKey();
+      localStorage.removeItem(`vh_bday_seen_${authUser.id}_${todayKey}`);
+      localStorage.removeItem(`vh_party_mode_${authUser.id}_${todayKey}`);
+    }
+    localStorage.removeItem('vh_auth_token');
+    setAuthToken('');
+    setAuthUser(null);
+    setBirthdayOverlayOpen(false);
+    setPartyModeEnabled(false);
   };
 
   const sendMessage = async (textOverride) => {
@@ -759,8 +886,28 @@ export default function App() {
     );
   }
 
+  const isPartyActive = Boolean(authUser && birthdayInfo.isBirthday && partyModeEnabled);
+
   return (
-    <div className="app-shell">
+    <div className={`app-shell ${isPartyActive ? 'party-mode' : ''}`}>
+      {isPartyActive && (
+        <div className="party-confetti-bg" aria-hidden="true">
+          {partyConfettiDots.map((dot) => (
+            <span
+              key={dot.id}
+              className="party-confetti-dot"
+              style={{
+                left: dot.left,
+                animationDelay: dot.delay,
+                animationDuration: dot.duration,
+                backgroundColor: dot.color,
+                width: dot.size,
+                height: dot.size,
+              }}
+            />
+          ))}
+        </div>
+      )}
       <header className="topbar">
         <div className="brand">
           <div className="brand-dot" />
@@ -815,6 +962,18 @@ export default function App() {
             <Square size={13} /> Stop Action
           </button>
 
+          {authUser && birthdayInfo.isBirthday && (
+            <button
+              type="button"
+              className={`pill-btn ${partyModeEnabled ? 'party-on' : ''}`}
+              onClick={togglePartyMode}
+              title="Birthday Party Mode is active today only — click to turn OFF or ON"
+            >
+              <PartyPopper size={14} />
+              Party Mode: {partyModeEnabled ? 'ON' : 'OFF'}
+            </button>
+          )}
+
           {authUser ? (
             <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
               <span
@@ -832,6 +991,16 @@ export default function App() {
                 <User size={13} />
                 {authUser.role === 'guest' ? 'Guest (Sign In)' : authUser.name || authUser.email}
               </span>
+              {authUser.role !== 'guest' && (
+                <button
+                  type="button"
+                  className="pill-btn danger"
+                  onClick={() => setDeleteAccountConfirmOpen(true)}
+                  title="Delete account and all saved data"
+                >
+                  <Trash2 size={13} />
+                </button>
+              )}
               <button
                 type="button"
                 className="pill-btn"
@@ -1819,6 +1988,45 @@ export default function App() {
             </div>
           </div>
         </div>
+      )}
+
+      {/* Delete Account & Data Confirmation Modal */}
+      {deleteAccountConfirmOpen && (
+        <div className="lightbox-overlay" onClick={() => setDeleteAccountConfirmOpen(false)}>
+          <div className="confirm-modal" onClick={(e) => e.stopPropagation()}>
+            <div className="confirm-title">Delete Account & All Data</div>
+            <p className="confirm-text">
+              Deleting your account permanently erases your profile, birth date, chats, notes, and memories. Are you sure?
+            </p>
+            <div className="confirm-actions">
+              <button
+                type="button"
+                className="pill-btn"
+                onClick={() => setDeleteAccountConfirmOpen(false)}
+              >
+                No
+              </button>
+              <button
+                type="button"
+                className="pill-btn danger"
+                style={{ background: 'rgba(239, 68, 68, 0.2)', fontWeight: 700 }}
+                onClick={confirmDeleteAccount}
+              >
+                Yes, Delete Account
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Full-Page Blurred Birthday Celebration Cover (stays until mouse click or key press) */}
+      {birthdayOverlayOpen && birthdayInfo.isBirthday && authUser && (
+        <BirthdayCelebration
+          userName={authUser.name}
+          age={birthdayInfo.age}
+          birthDateFormatted={birthdayInfo.birthDateFormatted}
+          onDismiss={dismissBirthdayOverlay}
+        />
       )}
     </div>
   );

@@ -79,6 +79,14 @@ export function createServerApp({ customDataDir } = {}) {
     res.json({ ok: true });
   });
 
+  app.delete('/api/auth/account', (req, res) => {
+    const tok = getTokenFromReq(req);
+    const result = auth.deleteAccount(tok);
+    if (!result.ok) return res.status(401).json({ error: result.error });
+    agent.deleteAllData();
+    res.json({ ok: true });
+  });
+
   // REST API endpoints
   app.get('/api/health', (_req, res) => {
     res.json({ ok: true, name: agent.state.personality.name });
@@ -97,6 +105,7 @@ export function createServerApp({ customDataDir } = {}) {
       const session = getAuthSession(req);
       const result = await agent.receiveUserMessage(message, {
         userRole: session?.role || 'user',
+        userProfile: session || null,
       });
       res.json(result);
     } catch (err) {
