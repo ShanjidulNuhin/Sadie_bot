@@ -1320,3 +1320,93 @@ test('Software remembers user profile, switches to new name while preserving pre
     else process.env.VIEWLIKE_OFFLINE = prevOffline;
   }
 });
+
+test('User identity ("Your name is ...", "You are ..."), combined/single info asks, and software self-info replies work cleanly', async () => {
+  const tmpData = fs.mkdtempSync(path.join(os.tmpdir(), 'vh-self-'));
+  const prevOffline = process.env.VIEWLIKE_OFFLINE;
+  process.env.VIEWLIKE_OFFLINE = '1';
+  const { app, agent } = createServerApp({ customDataDir: tmpData });
+  const server = app.listen(0);
+  const { port } = server.address();
+
+  try {
+    const base = `http://127.0.0.1:${port}`;
+    await fetch(`${base}/api/auth/signup`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name: 'Shanjidul',
+        gender: 'Male',
+        dateOfBirth: '2001-05-14',
+        email: 'shanjidul2@gmail.com',
+        password: 'password123',
+        confirmPassword: 'password123',
+      }),
+    });
+    const login = await fetch(`${base}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ identifier: 'shanjidul2@gmail.com', password: 'password123' }),
+    });
+    const token = (await login.json()).token;
+
+    // 1. "what is my name?" -> "Your name is Shanjidul."
+    const myNameRes = await fetch(`${base}/api/chat`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-auth-token': token },
+      body: JSON.stringify({ message: 'what is my name?' }),
+    });
+    assert.equal((await myNameRes.json()).reply.text, 'Your name is Shanjidul.');
+
+    // 2. "who am I?" -> "You are Shanjidul."
+    const whoAmIRes = await fetch(`${base}/api/chat`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-auth-token': token },
+      body: JSON.stringify({ message: 'who am I?' }),
+    });
+    assert.equal((await whoAmIRes.json()).reply.text, 'You are Shanjidul.');
+
+    // 3. Single-chat multi-field ask ("what is my name, age, and gender?")
+    const comboRes = await fetch(`${base}/api/chat`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-auth-token': token },
+      body: JSON.stringify({ message: 'what is my name, age, and gender?' }),
+    });
+    const comboText = (await comboRes.json()).reply.text;
+    assert.match(comboText, /Shanjidul/);
+    assert.match(comboText, /years old/i);
+    assert.match(comboText, /Male/);
+
+    // 4. Software self-info questions ("what is your name?", "who are you?", "what is your gender?", "what is your age?")
+    const botNameRes = await fetch(`${base}/api/chat`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-auth-token': token },
+      body: JSON.stringify({ message: 'what is your name?' }),
+    });
+    assert.equal((await botNameRes.json()).reply.text, 'My name is Saide.');
+
+    const botGenderRes = await fetch(`${base}/api/chat`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-auth-token': token },
+      body: JSON.stringify({ message: 'what is your gender?' }),
+    });
+    const botGenderJson = await botGenderRes.json();
+    assert.equal(botGenderJson.plan.actions.length, 0);
+    assert.match(botGenderJson.reply.text, /Female|Male/i);
+
+    const botAgeRes = await fetch(`${base}/api/chat`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-auth-token': token },
+      body: JSON.stringify({ message: 'what is your age?' }),
+    });
+    const botAgeJson = await botAgeRes.json();
+    assert.equal(botAgeJson.plan.actions.length, 0);
+    assert.match(botAgeJson.reply.text, /digital human/i);
+  } finally {
+    agent.stopLoop();
+    await new Promise((resolve) => server.close(resolve));
+    fs.rmSync(tmpData, { recursive: true, force: true });
+    if (prevOffline === undefined) delete process.env.VIEWLIKE_OFFLINE;
+    else process.env.VIEWLIKE_OFFLINE = prevOffline;
+  }
+});

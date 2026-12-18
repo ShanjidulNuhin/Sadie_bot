@@ -619,7 +619,49 @@ export class HumanAgent extends EventEmitter {
 
       let replyText = '';
 
-      if (profileQuery.type === 'previous_name') {
+      if (profileQuery.type === 'multi_profile_fields') {
+        const parts = [];
+        for (const f of profileQuery.fields) {
+          if (f === 'who_am_i') {
+            parts.push(currentName ? `You are ${currentName}` : `You are chatting as a guest`);
+          } else if (f === 'name') {
+            parts.push(currentName ? `your name is ${currentName}` : `no name is saved yet`);
+          } else if (f === 'previous_name') {
+            parts.push(
+              originalName && originalName !== currentName
+                ? `your previous name was ${originalName}`
+                : currentName
+                  ? `your name hasn't changed (${currentName})`
+                  : `no previous name is saved`
+            );
+          } else if (f === 'age') {
+            const age = currentDob ? calculateAge(currentDob) : null;
+            parts.push(age !== null ? `you are ${age} years old` : `your age is not saved yet`);
+          } else if (f === 'birthdate') {
+            parts.push(
+              currentDob
+                ? `your birth date is ${formatBirthDateWithMonth(currentDob)}`
+                : `your birth date is not saved yet`
+            );
+          } else if (f === 'previous_birthdate') {
+            parts.push(
+              originalDob && originalDob !== currentDob
+                ? `your previous birth date was ${formatBirthDateWithMonth(originalDob)}`
+                : `your birth date hasn't changed`
+            );
+          } else if (f === 'gender') {
+            parts.push(currentGender ? `your gender is ${currentGender}` : `your gender is not saved yet`);
+          } else if (f === 'previous_gender') {
+            parts.push(
+              originalGender && originalGender !== currentGender
+                ? `your previous gender was ${originalGender}`
+                : `your gender hasn't changed`
+            );
+          }
+        }
+        const joined = parts.join(', ');
+        replyText = joined ? `${joined.charAt(0).toUpperCase()}${joined.slice(1)}.` : `I don't have that info saved yet.`;
+      } else if (profileQuery.type === 'previous_name') {
         if (originalName && currentName && originalName !== currentName) {
           const otherPrev = previousNames.filter((n) => n !== originalName && n !== currentName);
           const extraStr = otherPrev.length > 0 ? ` (and before now: ${otherPrev.join(', ')})` : '';
@@ -631,9 +673,13 @@ export class HumanAgent extends EventEmitter {
         } else {
           replyText = `I don't have a previous name saved on this account yet.`;
         }
+      } else if (profileQuery.type === 'who_am_i') {
+        replyText = currentName
+          ? `You are ${currentName}.`
+          : `You are chatting with me as a guest — tell me your name anytime!`;
       } else if (profileQuery.type === 'current_name') {
         replyText = currentName
-          ? `Your name is ${currentName}!`
+          ? `Your name is ${currentName}.`
           : `I don't have your name saved yet — you can tell me anytime by saying "My name is ...".`;
       } else if (profileQuery.type === 'previous_birthdate') {
         if (originalDob && currentDob && originalDob !== currentDob) {

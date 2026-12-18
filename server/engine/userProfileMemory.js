@@ -259,6 +259,43 @@ export function detectUserProfileQuery(rawText) {
   const clean = text.replace(/[?.!]+$/g, '').trim().toLowerCase();
   if (!clean) return null;
 
+  // 0. Multi-field combined profile asks in a single chat (e.g. "what is my name, age and gender?")
+  const hasMyPossessive =
+    /\b(?:my|who\s+am\s+i|how\s+old\s+(?:am\s*i|i\s*am))\b/i.test(clean) &&
+    !/\byour\b/i.test(clean) &&
+    !/\bpet(?:'s)?\s+name\b/i.test(clean);
+  const asksWhoAmI = /\bwho\s+am\s+i\b/i.test(clean);
+  const asksPreviousName = /\b(?:previous|old|former|first|original|account)\s+name\b|\bwhat\s+was\s+my\s+name\b/i.test(clean);
+  const asksCurrentName =
+    !asksPreviousName &&
+    (/\bmy\s+name\b/i.test(clean) || (hasMyPossessive && /\bname\b/i.test(clean)));
+  const asksAge =
+    /\b(?:my\s+age|how\s+old\s+(?:am\s*i|i\s*am))\b/i.test(clean) ||
+    (hasMyPossessive && /\bage\b/i.test(clean));
+  const asksPrevBirth = /\b(?:previous|old|former|original|account)\s+(?:birth\s*date|birthdate|date\s+of\s+birth|dob|birthday)\b|\bwhat\s+was\s+my\s+(?:birth\s*date|birthdate|date\s+of\s+birth|dob|birthday)\b/i.test(clean);
+  const asksBirth =
+    !asksPrevBirth &&
+    (/\bmy\s+(?:birth\s*date|birthdate|date\s+of\s+birth|dob|birthday)\b/i.test(clean) ||
+      (hasMyPossessive && /\b(?:birth\s*date|birthdate|date\s+of\s+birth|dob|birthday)\b/i.test(clean)));
+  const asksPrevGender = /\b(?:previous|old|former|original|account)\s+gender\b|\bwhat\s+was\s+my\s+gender\b/i.test(clean);
+  const asksGender =
+    !asksPrevGender &&
+    (/\bmy\s+gender\b/i.test(clean) || (hasMyPossessive && /\bgender\b/i.test(clean)));
+
+  const combinedFields = [];
+  if (asksWhoAmI) combinedFields.push('who_am_i');
+  if (asksCurrentName) combinedFields.push('name');
+  if (asksPreviousName) combinedFields.push('previous_name');
+  if (asksAge) combinedFields.push('age');
+  if (asksBirth) combinedFields.push('birthdate');
+  if (asksPrevBirth) combinedFields.push('previous_birthdate');
+  if (asksGender) combinedFields.push('gender');
+  if (asksPrevGender) combinedFields.push('previous_gender');
+
+  if (combinedFields.length >= 2) {
+    return { type: 'multi_profile_fields', fields: combinedFields };
+  }
+
   // 1. Previous / original / account creation Name
   if (
     /\b(?:what(?:'s|s| is| was)?|tell(?:\s+me)?|remember|show)\b.*\b(?:previous|old|former|first|original|real|initial|account|created)\s+name\b/i.test(
@@ -270,12 +307,17 @@ export function detectUserProfileQuery(rawText) {
     return { type: 'previous_name' };
   }
 
-  // 2. Current Name
+  // 2a. "who am I?" -> "You are <Name>."
+  if (/^who\s+am\s+i$/i.test(clean)) {
+    return { type: 'who_am_i' };
+  }
+
+  // 2b. "what is my name?" -> "Your name is <Name>."
   if (
     /\b(?:what(?:'s|s| is)?|tell(?:\s+me)?|do\s+you\s+(?:know|remember)|remember)\b.*\bmy\s+name\b/i.test(
       clean
     ) ||
-    /^(?:who\s+am\s+i|my\s+name)\b/i.test(clean)
+    /^my\s+name$/i.test(clean)
   ) {
     return { type: 'current_name' };
   }

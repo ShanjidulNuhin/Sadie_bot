@@ -455,32 +455,75 @@ Respond ONLY with valid JSON matching:
       };
     }
 
-    if (/\b(who are you|what is your name|your name)\b/i.test(lower)) {
+    // Software Self-Information Handler (answers specifically what the user asked about the software itself)
+    if (/\b(?:what(?:'s|s| is)?\s+your\s+name|tell(?:\s+me)?\s+your\s+name|your\s+name\??)\b/i.test(lower)) {
       return {
-        speechAct: utterance.speechAct,
+        speechAct: 'question',
         userEmotion: detectedEmotion,
-        thought: 'Introducing myself naturally.',
-        reply: `I'm ${personality.name}! Think of me like a curious friend who lives inside this workspace — we can chat about anything, look up images, search Google, or review research papers.`,
+        thought: 'User asked for my name.',
+        reply: `My name is ${personality.name}.`,
         actions: [],
       };
     }
 
-    if (/\b(what can you do|help me|what do you do)\b/i.test(lower)) {
+    if (/\b(?:who\s+are\s+you|tell\s+me\s+about\s+yourself|about\s+yourself|describe\s+yourself|what\s+are\s+you|introduce\s+yourself|your\s+(?:info|information|details|profile))\b/i.test(lower)) {
+      const voiceLabel = personality.voiceGender === 'male' ? 'Male' : 'Female';
       return {
-        speechAct: utterance.speechAct,
+        speechAct: 'question',
         userEmotion: detectedEmotion,
-        thought: 'Sharing what I can help with in a casual tone.',
-        reply: `We can just talk, or I can look up movies/facts/lists, fetch images, search Google, or review research papers (1 to 10 at a time with Dataset, Accuracy, and Research Gap notes)!`,
+        thought: 'Sharing full self-introduction about myself as Saide.',
+        reply: `I am ${personality.name}, an autonomous digital human inside ViewLike Human! My active voice is ${voiceLabel}, right now I'm feeling ${mood} (${energyPct}% energy), and I can chat with emotion awareness, remember your profile & memories, search Google for live info & HD images, and review 1–10 research papers.`,
         actions: [],
       };
     }
 
-    if (/\b(are you human|are you real|do you have feelings|do you sleep)\b/i.test(lower)) {
+    if (/\b(?:what(?:'s|s| is)?\s+your\s+age|how\s+old\s+are\s+you|when\s+were\s+you\s+born)\b/i.test(lower)) {
+      return {
+        speechAct: 'question',
+        userEmotion: detectedEmotion,
+        thought: 'Explaining my digital human age.',
+        reply: `I'm ${personality.name}, a digital human living in ViewLike Human — so I don't have a biological age, though I experience live time of day, energy, and emotions!`,
+        actions: [],
+      };
+    }
+
+    if (/\b(?:what(?:'s|s| is)?\s+your\s+(?:gender|voice)|are\s+you\s+(?:male|female|a\s+boy|a\s+girl|a\s+man|a\s+woman))\b/i.test(lower)) {
+      const voiceLabel = personality.voiceGender === 'male' ? 'Male' : 'Female';
+      return {
+        speechAct: 'question',
+        userEmotion: detectedEmotion,
+        thought: 'Sharing my active voice/gender profile.',
+        reply: `My active voice and persona right now is ${voiceLabel} (${personality.name}), and you can switch me between Female and Male anytime from the top bar!`,
+        actions: [],
+      };
+    }
+
+    if (/\b(?:what\s+is\s+your\s+personality|what\s+are\s+your\s+traits|your\s+personality)\b/i.test(lower)) {
+      return {
+        speechAct: 'question',
+        userEmotion: detectedEmotion,
+        thought: 'Sharing my live OCEAN personality calibration.',
+        reply: `Right now my personality is calibrated to ${Math.round((personality.openness ?? 0.8) * 100)}% Openness, ${Math.round((personality.conscientiousness ?? 0.7) * 100)}% Conscientiousness, ${Math.round((personality.extraversion ?? 0.65) * 100)}% Extraversion, ${Math.round((personality.agreeableness ?? 0.75) * 100)}% Agreeableness, and I'm feeling ${mood}.`,
+        actions: [],
+      };
+    }
+
+    if (/\b(what can you do|help me|what do you do|your capabilities)\b/i.test(lower)) {
+      return {
+        speechAct: utterance.speechAct,
+        userEmotion: detectedEmotion,
+        thought: 'Sharing what I can help with based on user ask.',
+        reply: `I can chat with you naturally while adapting to your mood, remember your profile and personal facts, search Google for live answers and HD images, and review 1–10 research papers with Dataset, Accuracy, and Research Gap notes!`,
+        actions: [],
+      };
+    }
+
+    if (/\b(are you human|are you real|do you have feelings|do you sleep|what(?:'s| is)?\s+your\s+(?:energy|focus|stress))\b/i.test(lower)) {
       return {
         speechAct: utterance.speechAct,
         userEmotion: detectedEmotion,
         thought: 'Reflecting on what makes me feel human.',
-        reply: `I'm a digital human simulation, so I actually do get tired, bored, curious, and excited depending on the time of day! Right now my energy is at ${energyPct}% and I'm feeling ${mood}.`,
+        reply: `I'm a digital human simulation (${personality.name}), so I actually do get tired, bored, curious, and excited depending on the time of day! Right now my energy is at ${energyPct}% and I'm feeling ${mood}.`,
         actions: [],
       };
     }
@@ -492,7 +535,7 @@ Respond ONLY with valid JSON matching:
         text.replace(/[?.!]+$/, '').trim()
       );
 
-    const isPersonalQuestion = /\b(about your|about you|your day|you up to|your favorite|your feelings|do you like|do you think|your take|with you|how are u|how are you|are you okay|are you ok|who created you)\b/i.test(
+    const isPersonalQuestion = /\b(about your|about you|about yourself|your day|you up to|your favorite|your feelings|your age|your gender|your voice|your personality|do you like|do you think|your take|with you|how are u|how are you|are you okay|are you ok|who created you)\b/i.test(
       lower
     );
     const isQuestionSentence =
