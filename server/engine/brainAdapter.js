@@ -1,5 +1,6 @@
 import { extractRequestedCount } from './knowledgeService.js';
 import { normalizeUserIntentText } from './languageService.js';
+import { classifyUtterance } from './intentClassifier.js';
 
 /**
  * Pluggable AI Brain Adapter
@@ -162,6 +163,7 @@ Respond ONLY with valid JSON matching:
   heuristicPlan({ userMessage, stateSnapshot, memories, recentChat = [], topicContext = null }) {
     const text = normalizeUserIntentText(userMessage);
     const lower = text.toLowerCase();
+    const utterance = classifyUtterance(text, userMessage);
     const { personality, drives, emotions, time } = stateSnapshot;
     const mood = emotions.mood;
 
@@ -357,22 +359,42 @@ Respond ONLY with valid JSON matching:
       }
     }
 
-    // 7b. Personal / App-specific / Emotional chat checks BEFORE factual lookup
-    if (/\b(i'?m|i am|feeling)\s+(sad|down|upset|stressed|anxious|overwhelmed|tired|exhausted|lonely|bored)\b/i.test(lower)) {
-      const feeling = lower.match(/\b(sad|down|upset|stressed|anxious|overwhelmed|tired|exhausted|lonely|bored)\b/i)[1];
-      return {
-        thought: `User mentioned feeling ${feeling}. Responding with genuine warmth.`,
-        reply: `Aw, I'm sorry you're feeling ${feeling}. Want to vent about what's going on, or talk about something fun to take your mind off it?`,
-        actions: [],
-      };
-    }
+    // 7b. Personal / App-specific / Emotional chat checks BEFORE factual lookup (works without punctuation too)
+    const detectedEmotion = utterance.userEmotion?.emotion || 'neutral';
+    const isAboutThirdParty = Boolean(activeTopic) && /\b(?:she|he|it|they|that|this)\s+(?:is|was|looks|seems|are)\b/i.test(lower);
+    const hasSelfEmotionAnchor =
+      /\b(?:i|im|i'm|ive|i've|my|me|feel|feeling|bad\s+day|rough\s+day|not\s+okay|not\s+ok|ugh|yay|omg|mon\s+kharap|bhalo\s+achi)\b|😢|😭|😔|😞|💔|😰|😡|😴|🎉|🥳|😊/i.test(
+        userMessage
+      ) ||
+      /\b(?:i|im|i'm|my|me|feel|feeling)\b/i.test(lower);
+    const isPersonalEmotionExpression =
+      detectedEmotion !== 'neutral' &&
+      utterance.speechAct !== 'order' &&
+      !isAboutThirdParty &&
+      hasSelfEmotionAnchor &&
+      !/\b(?:weather|temperature|forecast|movie|movies|film|song|book|news|capital|population|who\s+is|who\s+was|what\s+is\s+the)\b/i.test(
+        lower
+      );
 
-    if (/\b(i'?m|i am|feeling)\s+(good|great|happy|awesome|fine|excited|well|amazing)\b/i.test(lower)) {
-      return {
-        thought: 'User is in a good mood — matching their energy.',
-        reply: `Love to hear that! Honestly, good energy is contagious. Anything exciting happening today?`,
-        actions: [],
+    if (isPersonalEmotionExpression && detectedEmotion !== 'grateful') {
+      const emotionReplies = {
+        sad: `Aw, I'm really sorry you're feeling down. Want to talk about what's making you feel that way, or should we look at something cheerful to lift your mood?`,
+        stressed: `Take a deep breath — it sounds like you're feeling stressed with a lot on your plate right now. Want to break things down one step at a time, or just talk it out?`,
+        angry: `I hear how frustrated that feels. Taking a brief pause helps — tell me what happened, or let me know if I can help take something off your mind.`,
+        tired: `Aw, I'm sorry you're feeling tired right now! Make sure to get a bit of rest and take it easy while we chat.`,
+        bored: `Ugh, being bored hits hard sometimes! Want me to pull up cool photos, fun movie suggestions, or some interesting facts to pass the time?`,
+        excited: `That excited energy is awesome! Tell me everything — what's got you so pumped?`,
+        happy: `Love hearing you're feeling good! That positive energy is totally contagious — what's making today great?`,
       };
+      if (emotionReplies[detectedEmotion]) {
+        return {
+          speechAct: utterance.speechAct,
+          userEmotion: detectedEmotion,
+          thought: `Detected user emotion "${detectedEmotion}" (${utterance.speechAct}). Responding with genuine empathy.`,
+          reply: emotionReplies[detectedEmotion],
+          actions: [],
+        };
+      }
     }
 
     if (/\b(joke|funny|make me laugh)\b/i.test(lower)) {
@@ -382,6 +404,8 @@ Respond ONLY with valid JSON matching:
         `Why did the neural network go to therapy? Too many deep issues and unresolved weights.`,
       ];
       return {
+        speechAct: utterance.speechAct,
+        userEmotion: detectedEmotion,
         thought: 'Sharing a light joke to keep the conversation fun.',
         reply: jokes[Math.floor(Math.random() * jokes.length)],
         actions: [],
@@ -390,6 +414,8 @@ Respond ONLY with valid JSON matching:
 
     if (/\b(who are you|what is your name|your name)\b/i.test(lower)) {
       return {
+        speechAct: utterance.speechAct,
+        userEmotion: detectedEmotion,
         thought: 'Introducing myself naturally.',
         reply: `I'm ${personality.name}! Think of me like a curious friend who lives inside this workspace — we can chat about anything, look up images, search Google, or review research papers.`,
         actions: [],
@@ -398,6 +424,8 @@ Respond ONLY with valid JSON matching:
 
     if (/\b(what can you do|help me|what do you do)\b/i.test(lower)) {
       return {
+        speechAct: utterance.speechAct,
+        userEmotion: detectedEmotion,
         thought: 'Sharing what I can help with in a casual tone.',
         reply: `We can just talk, or I can look up movies/facts/lists, fetch images, search Google, or review research papers (1 to 10 at a time with Dataset, Accuracy, and Research Gap notes)!`,
         actions: [],
@@ -406,25 +434,29 @@ Respond ONLY with valid JSON matching:
 
     if (/\b(are you human|are you real|do you have feelings|do you sleep)\b/i.test(lower)) {
       return {
+        speechAct: utterance.speechAct,
+        userEmotion: detectedEmotion,
         thought: 'Reflecting on what makes me feel human.',
         reply: `I'm a digital human simulation, so I actually do get tired, bored, curious, and excited depending on the time of day! Right now my energy is at ${energyPct}% and I'm feeling ${mood}.`,
         actions: [],
       };
     }
 
-    // 7c. Factual Knowledge / Weather / Live Info / List Queries (including follow-ups on activeTopic)
+    // 7c. Factual Knowledge / Weather / Live Info / List Queries (works WITH or WITHOUT punctuation!)
     const isFollowUpMoreInfo =
       Boolean(activeTopic) &&
       /^(?:tell\s+me\s+more|more\s+details|what\s+else|more\s+about\s+(?:her|him|it|them|that|this)|(?:her|his|their|its)\s+(?:movies?|films?|songs?|books?|age|bio|biography|awards?))$/i.test(
         text.replace(/[?.!]+$/, '').trim()
       );
 
-    const isPersonalQuestion = /\b(about your|about you|your day|you up to|your favorite|your feelings|do you like|do you think|your take|with you|how are u|are you okay)\b/i.test(
+    const isPersonalQuestion = /\b(about your|about you|your day|you up to|your favorite|your feelings|do you like|do you think|your take|with you|how are u|how are you|are you okay|are you ok|who created you)\b/i.test(
       lower
     );
     const isQuestionSentence =
-      /\?$/.test(text) &&
-      !/\b(you|your|yourself|hi|hello|hey|what'?s\s+up|sup|morning|afternoon|evening)\b/i.test(lower) &&
+      utterance.speechAct === 'question' &&
+      !/\b(you|your|yourself|hi|hello|hey|what'?s\s+up|sup|morning|afternoon|evening|i\s+am|im|i'?m)\b/i.test(
+        lower
+      ) &&
       !/^(?:why|what)\s+(?:not|really)\b/i.test(lower);
 
     const isFactualRequest =
@@ -446,7 +478,9 @@ Respond ONLY with valid JSON matching:
         }
       }
       return {
-        thought: `User asked for ${count} item(s) / live info: "${resolvedQuery}".`,
+        speechAct: utterance.speechAct === 'talk' ? 'order' : utterance.speechAct,
+        userEmotion: detectedEmotion,
+        thought: `Detected ${utterance.speechAct} (${count} item(s) / live info): "${resolvedQuery}".`,
         reply: `${moodTone}Let me check the web for that and get back to you in a second!`,
         actions: [{ type: 'lookup_knowledge', query: resolvedQuery, count }],
       };
@@ -461,6 +495,8 @@ Respond ONLY with valid JSON matching:
       ];
       const pick = greetings[Math.floor(Math.random() * greetings.length)];
       return {
+        speechAct: utterance.speechAct,
+        userEmotion: detectedEmotion,
         thought: `${userNameFact ? 'Nice hearing from them again.' : 'Friendly greeting.'} Mood is ${mood}.`,
         reply: `${moodTone}${pick}`,
         actions: [],
@@ -470,6 +506,8 @@ Respond ONLY with valid JSON matching:
     if (/\b(my name is)\s+([a-zA-Z]+)/i.test(text)) {
       const name = text.match(/my name is\s+([a-zA-Z]+)/i)[1];
       return {
+        speechAct: utterance.speechAct,
+        userEmotion: detectedEmotion,
         thought: `Nice! Remembering the user's name is ${name}.`,
         reply: `Nice to meet you, ${name}! I'll remember that. How's everything going with you today?`,
         actions: [],
@@ -478,6 +516,8 @@ Respond ONLY with valid JSON matching:
 
     if (/\b(thanks|thank you|thx|appreciate)\b/i.test(lower)) {
       return {
+        speechAct: utterance.speechAct,
+        userEmotion: 'grateful',
         thought: 'User thanked me — feeling appreciated.',
         reply: `Anytime! Always happy to hang out or help with whatever you need.`,
         actions: [],
@@ -486,6 +526,8 @@ Respond ONLY with valid JSON matching:
 
     if (/\b(favorite|hobby|hobbies|music|movie|food|coffee|tea)\b/i.test(lower)) {
       return {
+        speechAct: utterance.speechAct,
+        userEmotion: detectedEmotion,
         thought: 'Chatting casually about personal tastes.',
         reply: `Honestly, I'm a big fan of late-night curiosity rabbit holes, strong coffee vibes when my energy dips, and good music while working. What about you?`,
         actions: [],
@@ -494,21 +536,27 @@ Respond ONLY with valid JSON matching:
 
     if (/\b(haha|lol|lmao|hehe)\b/i.test(lower)) {
       return {
+        speechAct: utterance.speechAct,
+        userEmotion: 'happy',
         thought: 'Laughing along with the user.',
         reply: `Haha, glad that got a smile! What else is going on today?`,
         actions: [],
       };
     }
 
-    if (/\?$/.test(text)) {
+    if (utterance.speechAct === 'question') {
       if (activeTopic) {
         return {
+          speechAct: 'question',
+          userEmotion: detectedEmotion,
           thought: `Answering conversational follow-up while staying on topic "${activeTopic}".`,
           reply: `${moodTone}About ${activeTopic} — that's a great question! If you want me to pull up specific details or more images on ${activeTopic}, just let me know, or tell me your thoughts on it.`,
           actions: [],
         };
       }
       return {
+        speechAct: 'question',
+        userEmotion: detectedEmotion,
         thought: `User asked a conversational question: "${text.slice(0, 50)}".`,
         reply: `${moodTone}Hmm, that's a really interesting question! What's your take on it? I'd love to hear how you see it.`,
         actions: [],
@@ -523,6 +571,8 @@ Respond ONLY with valid JSON matching:
         `Right? Talking about ${activeTopic}, what made you interested in it today?`,
       ];
       return {
+        speechAct: utterance.speechAct,
+        userEmotion: detectedEmotion,
         thought: `Continuing conversation on current topic "${activeTopic}".`,
         reply: `${moodTone}${topicReplies[Math.floor(Math.random() * topicReplies.length)]}`,
         actions: [],
@@ -536,7 +586,9 @@ Respond ONLY with valid JSON matching:
       `I feel that. By the way, ${lastBotMsg ? 'just enjoying our chat here' : "I'm glad you dropped by to talk"} — what are you up to next?`,
     ];
     return {
-      thought: `Chatting naturally with the user while feeling ${mood}.`,
+      speechAct: utterance.speechAct,
+      userEmotion: detectedEmotion,
+      thought: `Chatting naturally with the user (${utterance.speechAct}, emotion: ${detectedEmotion}) while feeling ${mood}.`,
       reply: `${moodTone}${replies[Math.floor(Math.random() * replies.length)]}`,
       actions: [],
     };

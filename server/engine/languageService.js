@@ -348,11 +348,11 @@ function fuzzyCorrectToken(token) {
   }
   if (FUZZY_COMMAND_VOCAB.includes(lower)) return token;
 
-  // Preserve capitalized proper names unless already in exact typo map
+  // Preserve capitalized proper names unless very close (dist <= 1) to a long command keyword (e.g. "Photoss", "Pictrues")
   const isCapitalized = /^[A-Z][a-z]+$/.test(token);
-  if (isCapitalized) return token;
 
-  const maxDist = lower.length >= 6 ? 2 : 1;
+  const maxDist = isCapitalized ? (lower.length >= 6 ? 1 : 0) : lower.length >= 6 ? 2 : 1;
+  if (maxDist === 0) return token;
   let bestWord = null;
   let bestDist = Infinity;
 
@@ -382,9 +382,9 @@ export function normalizeUserIntentText(rawText) {
     text = text.replace(pattern, replacement);
   }
 
-  // Context-aware name cleanup where users accidentally call "Sadie Sink" "saide sink"
-  text = text.replace(/\bsaide\s+sink\b/gi, 'sadie sink');
-  text = text.replace(/\bsadie\s+sinnk\b/gi, 'sadie sink');
+  // Context-aware name cleanup where users accidentally call or misspell "Sadie Sink"
+  text = text.replace(/\b(?:saide|sadei|sadi|sady)\s+(?:sink|sinnk|snik)\b/gi, 'sadie sink');
+  text = text.replace(/\bsadie\s+(?:sinnk|snik)\b/gi, 'sadie sink');
 
   // Tokenize preserving punctuation spacing cleanly
   const tokens = text.split(/\s+/).filter(Boolean);
@@ -428,8 +428,8 @@ export function detectScriptLanguage(rawText) {
   if (/[äöüß]|^(?:hallo|guten|wetter|bilder|danke|wie\s+geht)/i.test(text)) return 'de';
   if (/[ãõ]|^(?:ol[aá]|obrigad[oa]|previs[aã]o|imagens)\b/i.test(text)) return 'pt';
   if (/[ğşçıİ]|^(?:merhaba|te[sş]ekk[uü]r|hava\s+durumu|resimler)\b/i.test(text)) return 'tr';
-  if (/\b(?:amake|amk|kemon\s+acho|abhawa|abohawa|chobi|chhobi|gacher|dekhao|rasta|bhalo|tumi)\b/i.test(text)) return 'bn';
-  if (/\b(?:mujhe|kaise\s+ho|mausam|tasveer|dhanyavaad|aap|dikhao)\b/i.test(text)) return 'hi';
+  if (/\b(?:amake|amk|kemon\s+(?:acho|aso|achen|achis)|kmn\s+acho|ki\s+obostha|ki\s+khobor|mon\s+kharap|bhalo\s+achi|abhawa|abohawa|chobi|chhobi|gacher|dekhao|rasta|bhalo|tumi)\b/i.test(text)) return 'bn';
+  if (/\b(?:mujhe|kaise\s+ho|kya\s+haal|mausam|tasveer|dhanyavaad|aap|dikhao)\b/i.test(text)) return 'hi';
 
   return 'en';
 }

@@ -17,6 +17,7 @@ import {
 import { createZipBuffer, decodeDataImageUri, fetchImageBuffer } from '../server/engine/imageDownload.js';
 import { createServerApp } from '../server/index.js';
 import { extractNumberValue, normalizeUserIntentText } from '../server/engine/languageService.js';
+import { classifyUtterance } from '../server/engine/intentClassifier.js';
 import {
   calculateAge,
   detectBirthdayOrAgeQuery,
@@ -1072,4 +1073,73 @@ test('Birthday memory, birth date with month reply, "You are age years old" repl
     if (prevOffline === undefined) delete process.env.VIEWLIKE_OFFLINE;
     else process.env.VIEWLIKE_OFFLINE = prevOffline;
   }
+});
+
+test('Case-insensitive/typo image normalization, "Kemon acho tumi?", and punctuation-free emotion + order/question/talk detection work cleanly', async () => {
+  // 1. Mixed capitalization & spelling mistakes in image queries
+  const mixedLower = normalizeUserIntentText('give me sadie sink images');
+  const mixedUpper = normalizeUserIntentText('give me SADIE SINK Imges');
+  const misspelledName = normalizeUserIntentText('give me sadei snik Photoss');
+  assert.match(mixedLower, /sadie sink images/i);
+  assert.match(mixedUpper, /sadie sink images/i);
+  assert.match(misspelledName, /sadie sink photos/i);
+
+  // 2. Multilingual "Kemon acho tumi?" preserves greeting meaning instead of dropping words
+  const kemonNorm = normalizeUserIntentText('Kemon acho tumi?');
+  assert.match(kemonNorm, /how are you/i);
+
+  const brain = new BrainAdapter({ provider: 'heuristic' });
+  const baseState = {
+    personality: { name: 'Saide' },
+    drives: { energy: 0.8, focus: 0.8, boredom: 0.1, stress: 0.1 },
+    emotions: { mood: 'calm' },
+    time: { phase: 'evening', formatted: '07:30 PM' },
+  };
+  const emptyMem = { episodic: [], semantic: [] };
+
+  const kemonPlan = brain.heuristicPlan({
+    userMessage: kemonNorm,
+    stateSnapshot: baseState,
+    memories: emptyMem,
+  });
+  assert.equal(kemonPlan.actions.length, 0);
+  assert.match(kemonPlan.reply, /doing pretty well|feeling/i);
+
+  // 3. Punctuation-free speechAct (order vs question vs talk) and user emotions
+  const orderRes = classifyUtterance('give me sadie sink images');
+  assert.equal(orderRes.speechAct, 'order');
+
+  const questionNoMark = classifyUtterance('is dhaka the capital of bangladesh');
+  assert.equal(questionNoMark.speechAct, 'question');
+
+  const qPlan = brain.heuristicPlan({
+    userMessage: 'is dhaka the capital of bangladesh',
+    stateSnapshot: baseState,
+    memories: emptyMem,
+  });
+  assert.equal(qPlan.speechAct, 'question');
+  assert.equal(qPlan.actions[0]?.type, 'lookup_knowledge');
+
+  const sadTalk = classifyUtterance('im feeling really low today');
+  assert.equal(sadTalk.speechAct, 'talk');
+  assert.equal(sadTalk.userEmotion.emotion, 'sad');
+
+  const sadPlan = brain.heuristicPlan({
+    userMessage: 'im feeling really low today',
+    stateSnapshot: baseState,
+    memories: emptyMem,
+  });
+  assert.equal(sadPlan.speechAct, 'talk');
+  assert.equal(sadPlan.userEmotion, 'sad');
+  assert.equal(sadPlan.actions.length, 0);
+  assert.match(sadPlan.reply, /sorry you're feeling down/i);
+
+  const excitedPlan = brain.heuristicPlan({
+    userMessage: 'omg yay i passed my exam',
+    stateSnapshot: baseState,
+    memories: emptyMem,
+  });
+  assert.equal(excitedPlan.userEmotion, 'excited');
+  assert.equal(excitedPlan.actions.length, 0);
+  assert.match(excitedPlan.reply, /excited|awesome/i);
 });

@@ -11,7 +11,7 @@ const EMOTION_RULES = [
   {
     emotion: 'sad',
     pattern:
-      /\b(?:sad|down|upset|depressed|heartbroken|unhappy|miserable|lonely|hurt|crying|cry|terrible|horrible|awful|bad\s+day|rough\s+day|not\s+okay|not\s+ok|feel\s+low|feeling\s+low|feel\s+bad|feeling\s+bad|broken|miss(?:ing)?\s+(?:you|her|him|them))\b|😢|😭|😔|😞|💔/i,
+      /\b(?:sad|down|upset|depressed|heartbroken|unhappy|miserable|lonely|hurt|crying|cry|terrible|horrible|awful|bad\s+day|rough\s+day|not\s+okay|not\s+ok|(?:feel|feeling)\s+(?:(?:really|very|so|pretty|super|a\s+bit)\s+)?(?:low|bad)|broken|miss(?:ing)?\s+(?:you|her|him|them))\b|😢|😭|😔|😞|💔/i,
   },
   {
     emotion: 'stressed',
