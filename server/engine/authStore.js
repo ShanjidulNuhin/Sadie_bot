@@ -21,6 +21,10 @@ function normalizeEmail(email) {
   return String(email || '').trim().toLowerCase();
 }
 
+function isAllowedSignupEmail(email) {
+  return /^[^\s@]+@(gmail\.com|yahoo\.com)$/i.test(normalizeEmail(email));
+}
+
 function isValidEmail(email) {
   return /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(normalizeEmail(email));
 }
@@ -132,24 +136,36 @@ export class AuthStore {
     return removed;
   }
 
-  signup({ name, email, password }) {
+  signup({ name, dateOfBirth, email, password, confirmPassword }) {
     const cleanName = String(name || '').trim();
+    const cleanDob = String(dateOfBirth || '').trim();
     const cleanEmail = normalizeEmail(email);
     const rawPassword = String(password || '');
 
-    if (!cleanName) return { ok: false, error: 'Name is required' };
-    if (!isValidEmail(cleanEmail)) return { ok: false, error: 'Please enter a valid email address' };
-    if (rawPassword.length < 4) return { ok: false, error: 'Password must be at least 4 characters' };
+    if (!cleanName) return { ok: false, error: 'Full name is required' };
+    if (!cleanDob || !/^\d{4}-\d{2}-\d{2}$/.test(cleanDob)) {
+      return { ok: false, error: 'Valid date of birth is required' };
+    }
+    if (!isAllowedSignupEmail(cleanEmail)) {
+      return { ok: false, error: 'Email must be a valid @gmail.com or @yahoo.com address' };
+    }
+    if (rawPassword.length < 6) {
+      return { ok: false, error: 'Password must be at least 6 characters long' };
+    }
+    if (confirmPassword !== undefined && rawPassword !== String(confirmPassword)) {
+      return { ok: false, error: 'Password and confirm password do not match' };
+    }
 
     const existing = this.users.find((u) => u.email === cleanEmail && u.provider === 'local');
     if (existing) {
-      return { ok: false, error: 'An account with this email already exists. Please login.' };
+      return { ok: false, error: 'An account with this email already exists. Please sign in.' };
     }
 
     const username = deriveUsername(cleanName, cleanEmail, this.users);
     const newUser = {
       id: `usr_${Date.now().toString(36)}_${crypto.randomBytes(3).toString('hex')}`,
       name: cleanName,
+      dateOfBirth: cleanDob,
       username,
       email: cleanEmail,
       passwordHash: hashPassword(rawPassword),
@@ -160,7 +176,7 @@ export class AuthStore {
     this.users.push(newUser);
     this.saveUsers();
 
-    // Return to Login page so user signs in with their created email and password
+    // Return to Sign In page so user logs in with their created email and password
     return {
       ok: true,
       email: newUser.email,
@@ -172,7 +188,7 @@ export class AuthStore {
     const cleanIdent = String(identifier || '').trim().toLowerCase();
     const rawPassword = String(password || '');
     if (!cleanIdent || !rawPassword) {
-      return { ok: false, error: 'Account does not match' };
+      return { ok: false, error: 'Invalid mail or password' };
     }
 
     const found = this.users.find(
@@ -181,7 +197,7 @@ export class AuthStore {
         u.passwordHash
     );
     if (!found || !verifyPassword(rawPassword, found.passwordHash)) {
-      return { ok: false, error: 'Account does not match' };
+      return { ok: false, error: 'Invalid mail or password' };
     }
 
     const session = this.issueSession(found);

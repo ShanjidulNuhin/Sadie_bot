@@ -25,6 +25,7 @@ import {
   Square,
   Trash2,
   User,
+  UserPlus,
   Volume2,
   VolumeX,
   X,
@@ -32,7 +33,16 @@ import {
 } from 'lucide-react';
 import Avatar from './components/Avatar.jsx';
 import BrowserViewport from './components/BrowserViewport.jsx';
-import AuthModal from './components/AuthModal.jsx';
+import LoginPage from './components/LoginPage.jsx';
+import RegisterPage from './components/RegisterPage.jsx';
+
+function getPageFromHash() {
+  if (typeof window === 'undefined') return 'app';
+  const h = window.location.hash;
+  if (h === '#/login') return 'login';
+  if (h === '#/register') return 'register';
+  return 'app';
+}
 
 const QUICK_TASKS = [
   'a beautiful tree image',
@@ -112,8 +122,18 @@ export default function App() {
   const [downloadingAll, setDownloadingAll] = useState(false);
   const [authToken, setAuthToken] = useState(() => localStorage.getItem('vh_auth_token') || '');
   const [authUser, setAuthUser] = useState(null);
-  const [authModalOpen, setAuthModalOpen] = useState(false);
+  const [page, setPage] = useState(() => getPageFromHash());
   const [authReason, setAuthReason] = useState('');
+  const [authSuccessNotice, setAuthSuccessNotice] = useState('');
+  const [prefillLoginEmail, setPrefillLoginEmail] = useState('');
+
+  useEffect(() => {
+    const onHashChange = () => {
+      setPage(getPageFromHash());
+    };
+    window.addEventListener('hashchange', onHashChange);
+    return () => window.removeEventListener('hashchange', onHashChange);
+  }, []);
   const touchStartXRef = useRef(null);
 
   const [brainForm, setBrainForm] = useState({
@@ -326,9 +346,19 @@ export default function App() {
     }
   }, [snapshot?.chat, voiceEnabled, voices]);
 
-  const openLoginPopup = (reason = '') => {
+  const navigateToPage = (targetPage, { reason = '', successNotice = '', email = '' } = {}) => {
     setAuthReason(reason);
-    setAuthModalOpen(true);
+    setAuthSuccessNotice(successNotice);
+    if (email) setPrefillLoginEmail(email);
+    setPage(targetPage);
+    if (typeof window !== 'undefined') {
+      const nextHash =
+        targetPage === 'login' ? '#/login' : targetPage === 'register' ? '#/register' : '#/';
+      if (window.location.hash !== nextHash) {
+        window.location.hash = nextHash;
+      }
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
   };
 
   const handleAuthenticated = (token, user) => {
@@ -337,8 +367,9 @@ export default function App() {
       setAuthToken(token);
     }
     setAuthUser(user);
-    setAuthModalOpen(false);
     setAuthReason('');
+    setAuthSuccessNotice('');
+    navigateToPage('app');
   };
 
   const handleLogout = async () => {
@@ -359,9 +390,11 @@ export default function App() {
     const msg = (textOverride ?? inputText).trim();
     if (!msg || sending) return;
 
-    // Ask user to log in / continue with Google / continue as Guest when trying to chat
+    // Redirect unauthenticated user to dedicated Sign In page
     if (!authUser) {
-      openLoginPopup('Please log in, continue with Google, or continue as a Guest to start chatting.');
+      navigateToPage('login', {
+        reason: 'Please sign in or continue as a Guest to start chatting.',
+      });
       return;
     }
 
@@ -372,9 +405,10 @@ export default function App() {
       const inResearchCountPrompt = Boolean(snapshot?.pendingResearch || snapshot?.researchDialog?.step === 'awaiting_count');
       const inResearchTopicWithBigNum = Boolean(snapshot?.researchMode && numVal && numVal > 2);
       if ((inResearchCountPrompt && numVal && numVal > 2) || inResearchTopicWithBigNum) {
-        openLoginPopup(
-          'Guest accounts cannot review more than 2 research papers. Please Login or Continue With Google for 3 to 10 papers.'
-        );
+        navigateToPage('login', {
+          reason:
+            'Guest accounts cannot review more than 2 research papers. Please sign in to unlock 3 to 10 papers.',
+        });
         return;
       }
     }
@@ -392,9 +426,9 @@ export default function App() {
       });
       const data = await res.json().catch(() => null);
       if (data?.requiresLogin) {
-        openLoginPopup(
-          'Guest accounts cannot review more than 2 research papers. Please Login or Continue With Google to continue.'
-        );
+        navigateToPage('login', {
+          reason: 'Guest accounts cannot review more than 2 research papers. Please sign in to continue.',
+        });
       }
     } finally {
       setSending(false);
@@ -498,7 +532,9 @@ export default function App() {
 
   const toggleResearchMode = async () => {
     if (!authUser) {
-      openLoginPopup('Please log in, continue with Google, or continue as a Guest to use Research Mode.');
+      navigateToPage('login', {
+        reason: 'Please sign in or continue as a Guest to use Research Mode.',
+      });
       return;
     }
     const nextEnabled = !snapshot?.researchMode;
@@ -566,9 +602,9 @@ export default function App() {
 
   const downloadSingleImage = (img, idx = 0) => {
     if (!authUser || authUser.role === 'guest') {
-      openLoginPopup(
-        'Guest accounts cannot download images. Please Login or Continue With Google to download images.'
-      );
+      navigateToPage('login', {
+        reason: 'Guest accounts cannot download images. Please sign in to download images.',
+      });
       return;
     }
     const targetUrl = img?.url || img?.thumbUrl;
@@ -591,9 +627,9 @@ export default function App() {
 
   const downloadAllImages = async (images, zipName = 'saide-images') => {
     if (!authUser || authUser.role === 'guest') {
-      openLoginPopup(
-        'Guest accounts cannot download images. Please Login or Continue With Google to download images.'
-      );
+      navigateToPage('login', {
+        reason: 'Guest accounts cannot download images. Please sign in to download images.',
+      });
       return;
     }
     if (!Array.isArray(images) || images.length === 0 || downloadingAll) return;
@@ -612,9 +648,9 @@ export default function App() {
         body: JSON.stringify({ images, zipName }),
       });
       if (res.status === 403) {
-        openLoginPopup(
-          'Guest accounts cannot download images. Please Login or Continue With Google to download images.'
-        );
+        navigateToPage('login', {
+          reason: 'Guest accounts cannot download images. Please sign in to download images.',
+        });
         return;
       }
       if (!res.ok) throw new Error('ZIP download failed');
@@ -656,7 +692,9 @@ export default function App() {
   const startResearch = async (e) => {
     e.preventDefault();
     if (!authUser) {
-      openLoginPopup('Please log in, continue with Google, or continue as a Guest to research papers.');
+      navigateToPage('login', {
+        reason: 'Please sign in or continue as a Guest to research papers.',
+      });
       return;
     }
     const topic = researchTopic.trim();
@@ -692,6 +730,34 @@ export default function App() {
     human?.activity !== 'moving_mouse';
   const hasDockedImages =
     Array.isArray(snapshot?.dockedImages) && snapshot.dockedImages.length > 0;
+
+  if (page === 'login') {
+    return (
+      <LoginPage
+        initialIdentifier={prefillLoginEmail}
+        reasonMessage={authReason}
+        successNotice={authSuccessNotice}
+        onAuthenticated={handleAuthenticated}
+        onGoRegister={() => navigateToPage('register')}
+        onBackHome={() => navigateToPage('app')}
+      />
+    );
+  }
+
+  if (page === 'register') {
+    return (
+      <RegisterPage
+        onRegistered={(createdEmail) =>
+          navigateToPage('login', {
+            email: createdEmail,
+            successNotice: 'Account created! Please sign in with your email and password.',
+          })
+        }
+        onGoLogin={() => navigateToPage('login')}
+        onBackHome={() => navigateToPage('app')}
+      />
+    );
+  }
 
   return (
     <div className="app-shell">
@@ -756,13 +822,15 @@ export default function App() {
                 style={{ cursor: authUser.role === 'guest' ? 'pointer' : 'default' }}
                 onClick={() => {
                   if (authUser.role === 'guest') {
-                    openLoginPopup('Upgrade from Guest to unlock full 1-10 paper reviews and image downloads.');
+                    navigateToPage('login', {
+                      reason: 'Upgrade from Guest to unlock full 1-10 paper reviews and image downloads.',
+                    });
                   }
                 }}
-                title={authUser.role === 'guest' ? 'Click to Login or Continue with Google' : authUser.email}
+                title={authUser.role === 'guest' ? 'Click to Sign In' : authUser.email}
               >
                 <User size={13} />
-                {authUser.role === 'guest' ? 'Guest (Login)' : authUser.name || authUser.email}
+                {authUser.role === 'guest' ? 'Guest (Sign In)' : authUser.name || authUser.email}
               </span>
               <button
                 type="button"
@@ -774,13 +842,22 @@ export default function App() {
               </button>
             </div>
           ) : (
-            <button
-              type="button"
-              className="pill-btn active"
-              onClick={() => openLoginPopup('')}
-            >
-              <LogIn size={13} /> Login
-            </button>
+            <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+              <button
+                type="button"
+                className="pill-btn active"
+                onClick={() => navigateToPage('login')}
+              >
+                <LogIn size={13} /> Sign In
+              </button>
+              <button
+                type="button"
+                className="pill-btn"
+                onClick={() => navigateToPage('register')}
+              >
+                <UserPlus size={13} /> Create Account
+              </button>
+            </div>
           )}
         </div>
       </header>
@@ -1743,16 +1820,6 @@ export default function App() {
           </div>
         </div>
       )}
-
-      <AuthModal
-        open={authModalOpen}
-        reasonMessage={authReason}
-        onClose={() => {
-          setAuthModalOpen(false);
-          setAuthReason('');
-        }}
-        onAuthenticated={handleAuthenticated}
-      />
     </div>
   );
 }

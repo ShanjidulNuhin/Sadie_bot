@@ -746,7 +746,7 @@ test('Research Mode toggle, welcome message, direct scholar search, and auto-sav
   }
 });
 
-test('Auth signup, Login mismatch, Google sign-in, and Guest limits work end-to-end without email verification', async () => {
+test('Registration (@gmail/@yahoo, DOB, 6+ password), Sign In ("Invalid mail or password"), and Guest limits work cleanly', async () => {
   const tmpData = fs.mkdtempSync(path.join(os.tmpdir(), 'vh-auth-'));
   const prevOffline = process.env.VIEWLIKE_OFFLINE;
   process.env.VIEWLIKE_OFFLINE = '1';
@@ -757,33 +757,93 @@ test('Auth signup, Login mismatch, Google sign-in, and Guest limits work end-to-
   try {
     const base = `http://127.0.0.1:${port}`;
 
-    // 1. Signup directly creates account (no email verification code needed; user then logs in on Login page)
+    // 1a. Reject non-@gmail.com/@yahoo.com email
+    const badDomainRes = await fetch(`${base}/api/auth/signup`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name: 'Sarah Khan',
+        dateOfBirth: '2001-05-14',
+        email: 'sarah@example.com',
+        password: 'secret123',
+        confirmPassword: 'secret123',
+      }),
+    });
+    assert.equal(badDomainRes.status, 400);
+
+    // 1b. Reject password shorter than 6 characters
+    const shortPassRes = await fetch(`${base}/api/auth/signup`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name: 'Sarah Khan',
+        dateOfBirth: '2001-05-14',
+        email: 'sarah@gmail.com',
+        password: '12345',
+        confirmPassword: '12345',
+      }),
+    });
+    assert.equal(shortPassRes.status, 400);
+
+    // 1c. Reject mismatched confirmPassword and missing DOB
+    const mismatchPassRes = await fetch(`${base}/api/auth/signup`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name: 'Sarah Khan',
+        dateOfBirth: '2001-05-14',
+        email: 'sarah@yahoo.com',
+        password: 'secret123',
+        confirmPassword: 'otherpass',
+      }),
+    });
+    assert.equal(mismatchPassRes.status, 400);
+
+    const noDobRes = await fetch(`${base}/api/auth/signup`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name: 'Sarah Khan',
+        email: 'sarah@yahoo.com',
+        password: 'secret123',
+        confirmPassword: 'secret123',
+      }),
+    });
+    assert.equal(noDobRes.status, 400);
+
+    // 1d. Valid registration creates account (redirects to Sign In page; no session token issued yet)
     const signupRes = await fetch(`${base}/api/auth/signup`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name: 'Sarah Khan', email: 'sarah@example.com', password: 'secret123' }),
+      body: JSON.stringify({
+        name: 'Sarah Khan',
+        dateOfBirth: '2001-05-14',
+        email: 'sarah@gmail.com',
+        password: 'secret123',
+        confirmPassword: 'secret123',
+      }),
     });
     assert.equal(signupRes.status, 200);
     const signupJson = await signupRes.json();
     assert.equal(signupJson.ok, true);
-    assert.equal(signupJson.email, 'sarah@example.com');
+    assert.equal(signupJson.email, 'sarah@gmail.com');
     assert.equal(signupJson.token, undefined);
 
-    // 2. Login mismatch returns "Account does not match"
+    // 2. Login mismatch returns exact "Invalid mail or password"
     const badLogin = await fetch(`${base}/api/auth/login`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ identifier: 'sarah@example.com', password: 'wrongpass' }),
+      body: JSON.stringify({ identifier: 'sarah@gmail.com', password: 'wrongpass' }),
     });
     assert.equal(badLogin.status, 401);
     const badLoginJson = await badLogin.json();
-    assert.match(badLoginJson.error, /Account does not match/i);
+    assert.equal(badLoginJson.error, 'Invalid mail or password');
 
     // Login with created email + password works
     const goodLogin = await fetch(`${base}/api/auth/login`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ identifier: 'sarah@example.com', password: 'secret123' }),
+      body: JSON.stringify({ identifier: 'sarah@gmail.com', password: 'secret123' }),
     });
     assert.equal(goodLogin.status, 200);
     const goodLoginJson = await goodLogin.json();
@@ -798,19 +858,7 @@ test('Auth signup, Login mismatch, Google sign-in, and Guest limits work end-to-
     });
     assert.equal(userLogin.status, 200);
 
-    // 3. Continue With Google: verify & directly login
-    const gVerify = await fetch(`${base}/api/auth/google/verify`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email: 'alex.dev@gmail.com', name: 'Alex' }),
-    });
-    assert.equal(gVerify.status, 200);
-    const gVerifyJson = await gVerify.json();
-    assert.ok(gVerifyJson.token);
-    assert.equal(gVerifyJson.user.provider, 'google');
-    assert.equal(gVerifyJson.user.role, 'user');
-
-    // 4. Continue as a Guest -> direct login, max 2 research papers, and image downloads blocked (403)
+    // 3. Continue as a Guest -> direct login, max 2 research papers, and image downloads blocked (403)
     const guestRes = await fetch(`${base}/api/auth/guest`, { method: 'POST' });
     const guestJson = await guestRes.json();
     assert.equal(guestJson.user.role, 'guest');
