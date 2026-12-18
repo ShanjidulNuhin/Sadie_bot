@@ -809,7 +809,11 @@ export class HumanAgent extends EventEmitter {
 
   async actFetchImage(query, { count = 1, isMore = false } = {}) {
     const requestedCount = Math.max(1, Math.min(25, Number(count) || 1));
-    const cleanQuery = String(query || this.topicContext.topic || 'beautiful nature').trim();
+    const rawQuery = String(query || this.topicContext.topic || 'beautiful nature').trim();
+    const cleanQuery = rawQuery
+      .split(/\s+/)
+      .map((w) => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase())
+      .join(' ');
     const sameTopic =
       this.topicContext.topic &&
       this.topicContext.topic.toLowerCase() === cleanQuery.toLowerCase();
@@ -822,7 +826,11 @@ export class HumanAgent extends EventEmitter {
         imagePage: 0,
       };
     } else if (isMore) {
+      this.topicContext.topic = cleanQuery;
       this.topicContext.imagePage += 1;
+      this.topicContext.kind = 'image';
+    } else {
+      this.topicContext.topic = cleanQuery;
       this.topicContext.kind = 'image';
     }
 

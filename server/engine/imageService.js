@@ -538,33 +538,240 @@ export async function searchGoogleApiImages(query, limit = 10, pageOffset = 0, c
   return [];
 }
 
+function unescapeGoogleUrl(raw) {
+  return String(raw || '')
+    .replace(/\\u003d/gi, '=')
+    .replace(/\\u0026/gi, '&')
+    .replace(/\\u002f/gi, '/')
+    .replace(/\\x3d/gi, '=')
+    .replace(/\\x26/gi, '&')
+    .replace(/\\x2f/gi, '/')
+    .replace(/\\\//g, '/')
+    .replace(/&amp;/gi, '&')
+    .trim();
+}
+
+function isGoogleBlockedOrGatedHtml(html) {
+  const low = String(html || '').toLowerCase();
+  return (
+    low.includes('/sorry/index') ||
+    low.includes('unusual traffic') ||
+    low.includes('g-recaptcha') ||
+    low.includes('detected unusual traffic')
+  );
+}
+
+function isDisallowedGoogleImageUrl(url) {
+  const low = String(url || '').toLowerCase();
+  if (!/^https?:\/\//i.test(low)) return true;
+  if (
+    /(?:^|\/\/|\.)(?:google\.com|gstatic\.com|googleapis\.com|ggpht\.com|googleusercontent\.com\/|youtube\.com\/s\/|w3\.org|schema\.org|wikimedia\.org\/static)\b/i.test(
+      low
+    )
+  ) {
+    return true;
+  }
+  if (/\.(?:svg|ico|gif)(?:$|\?)/i.test(low)) return true;
+  if (/(?:favicon|sprite|logo|pixel|spacer|1x1)/i.test(low)) return true;
+  return false;
+}
+
+export function parseGoogleImagesHtml(html, query = '') {
+  const raw = String(html || '');
+  if (!raw || isGoogleBlockedOrGatedHtml(raw)) {
+    return { gated: isGoogleBlockedOrGatedHtml(raw), images: [] };
+  }
+
+  const now = Date.now();
+  const results = [];
+  const seen = new Set();
+
+  // 1. Parse /imgres?imgurl=... links (Google Images full-res anchor URLs)
+  const imgresRe = /\/imgres\?([^"'<>\s]+)/gi;
+  let m;
+  while ((m = imgresRe.exec(raw)) !== null) {
+    try {
+      const qs = m[1].replace(/&amp;/g, '&');
+      const params = new URLSearchParams(qs);
+      const imgurl = unescapeGoogleUrl(params.get('imgurl') || '');
+      if (!imgurl || isDisallowedGoogleImageUrl(imgurl) || seen.has(imgurl)) continue;
+      seen.add(imgurl);
+      const w = parseInt(params.get('w') || '0', 10) || 0;
+      const h = parseInt(params.get('h') || '0', 10) || 0;
+      results.push({
+        title: `${query} (Google Image #${results.length + 1})`,
+        url: imgurl,
+        thumbUrl: imgurl,
+        width: w,
+        height: h,
+        timestampMs: now - results.length * 1000,
+        hd: w >= MIN_PREFERRED_HD_WIDTH || h >= 720 || !w,
+        forcedRelevance: 1.0,
+        googleRank: results.length + 1,
+        source: 'Google Images',
+      });
+    } catch {
+      // ignore malformed URL params
+    }
+  }
+
+  // 2. Parse embedded AF_initDataCallback full-res image tuples ["https://...", h, w] paired with nearby encrypted-tbn thumbnails
+  const tupleRe = /\[\s*"(https?:\/\/(?:[^"\\]|\\.)+)"\s*,\s*(\d{2,4})\s*,\s*(\d{2,4})\s*\]/g;
+  let lastTbn = '';
+  let tm;
+  while ((tm = tupleRe.exec(raw)) !== null) {
+    const candidateUrl = unescapeGoogleUrl(tm[1]);
+    const dimA = parseInt(tm[2], 10);
+    const dimB = parseInt(tm[3], 10);
+    if (/encrypted-tbn\d*\.gstatic\.com\/images\?/i.test(candidateUrl)) {
+      lastTbn = candidateUrl;
+      continue;
+    }
+    if (isDisallowedGoogleImageUrl(candidateUrl) || seen.has(candidateUrl)) continue;
+    if (Math.max(dimA, dimB) < 320) continue;
+
+    seen.add(candidateUrl);
+    results.push({
+      title: `${query} (Google Image #${results.length + 1})`,
+      url: candidateUrl,
+      thumbUrl: lastTbn || candidateUrl,
+      width: Math.max(dimA, dimB),
+      height: Math.min(dimA, dimB),
+      timestampMs: now - results.length * 1000,
+      hd: Math.max(dimA, dimB) >= MIN_PREFERRED_HD_WIDTH || Math.min(dimA, dimB) >= 720,
+      forcedRelevance: 1.0,
+      googleRank: results.length + 1,
+      source: 'Google Images',
+    });
+    lastTbn = '';
+    if (results.length >= 40) break;
+  }
+
+  // 3. Parse classic "ou":"https://..." format if present
+  const ouRe = /"ou"\s*:\s*"(https?:\/\/(?:[^"\\]|\\.)+)"/gi;
+  let om;
+  while ((om = ouRe.exec(raw)) !== null && results.length < 40) {
+    const imgUrl = unescapeGoogleUrl(om[1]);
+    if (!imgUrl || isDisallowedGoogleImageUrl(imgUrl) || seen.has(imgUrl)) continue;
+    seen.add(imgUrl);
+    results.push({
+      title: `${query} (Google Image #${results.length + 1})`,
+      url: imgUrl,
+      thumbUrl: imgUrl,
+      width: 0,
+      height: 0,
+      timestampMs: now - results.length * 1000,
+      hd: true,
+      forcedRelevance: 1.0,
+      googleRank: results.length + 1,
+      source: 'Google Images',
+    });
+  }
+
+  // 4. Fallback to Google encrypted-tbn thumbnails embedded in basic HTML (gbv=1&sout=1)
+  if (results.length === 0) {
+    const tbnRe = /<img[^>]+src=["'](https?:\/\/encrypted-tbn\d*\.gstatic\.com\/images\?q=tbn:[^"']+)["'][^>]*>/gi;
+    let gm;
+    while ((gm = tbnRe.exec(raw)) !== null && results.length < 30) {
+      const tbnUrl = unescapeGoogleUrl(gm[1]);
+      if (!tbnUrl || seen.has(tbnUrl)) continue;
+      seen.add(tbnUrl);
+      const altMatch = gm[0].match(/alt=["']([^"']*)["']/i);
+      const title = (altMatch?.[1] || '').trim() || `${query} (Google Image #${results.length + 1})`;
+      results.push({
+        title,
+        url: tbnUrl,
+        thumbUrl: tbnUrl,
+        width: 0,
+        height: 0,
+        timestampMs: now - results.length * 1000,
+        hd: true,
+        forcedRelevance: 1.0,
+        googleRank: results.length + 1,
+        source: 'Google Images',
+      });
+    }
+  }
+
+  return { gated: false, images: results };
+}
+
+async function fetchGoogleHtmlWithHeaders(url, timeoutMs = 6000) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const resp = await fetch(url, {
+      signal: controller.signal,
+      headers: {
+        'User-Agent':
+          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+        Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8',
+        'Accept-Language': 'en-US,en;q=0.9',
+      },
+    });
+    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+    return await resp.text();
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export async function searchGoogleDirectImages(query, pageOffset = 0) {
+  const encoded = encodeURIComponent(String(query || '').trim());
+  const urls = [
+    `https://www.google.com/search?q=${encoded}&udm=2&tbm=isch&hl=en&safe=active&ijn=${pageOffset}`,
+    `https://www.google.com/search?q=${encoded}&tbm=isch&hl=en&gbv=1&sout=1&start=${pageOffset * 20}`,
+  ];
+
+  for (const url of urls) {
+    try {
+      const html = await fetchGoogleHtmlWithHeaders(url, 6000);
+      const parsed = parseGoogleImagesHtml(html, query);
+      if (parsed.gated) return [];
+      if (parsed.images.length > 0) return parsed.images;
+    } catch {
+      // try next Google Images endpoint format
+    }
+  }
+  return [];
+}
+
 export async function searchImages(
   query,
   { limit = 1, excludeUrls = [], pageOffset = 0, useNetwork = true } = {}
 ) {
   const targetCount = Math.max(1, Math.min(25, Number(limit) || 1));
   let cleanQuery = normalizeUserIntentText(query || 'beautiful nature') || 'beautiful nature';
-  const searchTitleQuery = toTitleCaseSpaces(cleanQuery);
+  let canonicalQuery = toTitleCaseSpaces(cleanQuery);
   const excludedSet = new Set(Array.isArray(excludeUrls) ? excludeUrls : Array.from(excludeUrls || []));
   const collected = [];
 
   if (useNetwork) {
-    // 1. Try configured live Google Images API first (Serper / Google CSE / SerpAPI) for real-time latest images
-    const googleApiResults = await searchGoogleApiImages(cleanQuery, targetCount, pageOffset);
+    // 1. Try configured live Google Images API first (Serper / Google CSE / SerpAPI)
+    const googleApiResults = await searchGoogleApiImages(canonicalQuery, targetCount, pageOffset);
     if (googleApiResults.length > 0) {
       collected.push(...googleApiResults);
     }
 
-    // 2. Supplement or fall back to Wikimedia Commons, Wikipedia, and Openverse if needed
-    const remainingNeeded = googleApiResults.filter((g) => !excludedSet.has(g.url)).length < targetCount;
+    // 2. Search Google Images directly from google.com when no API key is configured or more are needed
+    const apiRemainingNeeded = googleApiResults.filter((g) => !excludedSet.has(g.url)).length < targetCount;
+    if (apiRemainingNeeded) {
+      const googleDirectResults = await searchGoogleDirectImages(canonicalQuery, pageOffset);
+      if (googleDirectResults.length > 0) {
+        collected.push(...googleDirectResults);
+      }
+    }
+
+    // 3. Supplement or fall back to Wikimedia Commons, Wikipedia, and Openverse if needed
+    const remainingNeeded = collected.filter((g) => !excludedSet.has(g.url)).length < targetCount;
     if (remainingNeeded) {
       const fetchTarget = Math.max(10, targetCount * 2);
       const wikiPage = 1 + Math.floor(pageOffset / 3);
       const commonsOffset = pageOffset * 8;
       const settled = await Promise.allSettled([
-        searchWikimediaImages(searchTitleQuery, fetchTarget, commonsOffset),
-        searchWikipediaPageImages(searchTitleQuery, fetchTarget),
-        searchOpenverseImages(cleanQuery, fetchTarget, wikiPage),
+        searchWikimediaImages(canonicalQuery, fetchTarget, commonsOffset),
+        searchWikipediaPageImages(canonicalQuery, fetchTarget),
+        searchOpenverseImages(canonicalQuery, fetchTarget, wikiPage),
       ]);
       for (const res of settled) {
         if (res.status === 'fulfilled' && Array.isArray(res.value)) {
@@ -573,25 +780,27 @@ export async function searchImages(
       }
 
       // Check whether any collected image actually passes relevance before deciding spelling retry
-      const preTokens = getQueryTokens(cleanQuery);
+      const preTokens = getQueryTokens(canonicalQuery);
       const preMinRel = preTokens.length >= 2 ? 0.5 : 0.4;
       const hasRelevantMatch = collected.some((img) => {
         const rel =
           typeof img.forcedRelevance === 'number'
             ? img.forcedRelevance
-            : computeRelevanceScore(`${img.title} ${img.url}`, cleanQuery);
+            : computeRelevanceScore(`${img.title} ${img.url}`, canonicalQuery);
         return rel >= preMinRel;
       });
 
       // If user misspelled entity name (e.g. "albrt einstin", "sadie sinnk", "sadei snik"), auto-correct via Wikipedia suggestion
       if (!hasRelevantMatch) {
-        const suggestion = await fetchSpellingSuggestion(cleanQuery);
-        if (suggestion && suggestion.toLowerCase() !== cleanQuery.toLowerCase()) {
+        const suggestion = await fetchSpellingSuggestion(canonicalQuery);
+        if (suggestion && suggestion.toLowerCase() !== canonicalQuery.toLowerCase()) {
           cleanQuery = suggestion;
+          canonicalQuery = toTitleCaseSpaces(suggestion);
           const retrySettled = await Promise.allSettled([
-            searchWikimediaImages(cleanQuery, fetchTarget, commonsOffset),
-            searchWikipediaPageImages(cleanQuery, fetchTarget),
-            searchOpenverseImages(cleanQuery, fetchTarget, wikiPage),
+            searchGoogleDirectImages(canonicalQuery, pageOffset),
+            searchWikimediaImages(canonicalQuery, fetchTarget, commonsOffset),
+            searchWikipediaPageImages(canonicalQuery, fetchTarget),
+            searchOpenverseImages(canonicalQuery, fetchTarget, wikiPage),
           ]);
           for (const res of retrySettled) {
             if (res.status === 'fulfilled' && Array.isArray(res.value)) {

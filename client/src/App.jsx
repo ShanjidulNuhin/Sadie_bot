@@ -1374,6 +1374,13 @@ export default function App() {
                               src={img.thumbUrl || img.url}
                               alt={img.title || 'Image'}
                               className="front-image-el"
+                              onError={(e) => {
+                                const el = e.currentTarget;
+                                if (!el.dataset.fb && img.url && el.src !== img.url) {
+                                  el.dataset.fb = '1';
+                                  el.src = img.url;
+                                }
+                              }}
                             />
                           </button>
                           <div className="front-image-footer">
@@ -1436,6 +1443,13 @@ export default function App() {
                           src={img.thumbUrl || img.url}
                           alt={img.title || 'Previous image'}
                           className="docked-image-thumb"
+                          onError={(e) => {
+                            const el = e.currentTarget;
+                            if (!el.dataset.fb && img.url && el.src !== img.url) {
+                              el.dataset.fb = '1';
+                              el.src = img.url;
+                            }
+                          }}
                         />
                       </button>
                       <div className="docked-image-footer">
@@ -2088,6 +2102,13 @@ export default function App() {
                   src={activeImg.url || activeImg.thumbUrl}
                   alt={activeImg.title || 'Full view'}
                   className="lightbox-img"
+                  onError={(e) => {
+                    const el = e.currentTarget;
+                    if (!el.dataset.fb && activeImg.thumbUrl && el.src !== activeImg.thumbUrl) {
+                      el.dataset.fb = '1';
+                      el.src = activeImg.thumbUrl;
+                    }
+                  }}
                 />
 
                 <button

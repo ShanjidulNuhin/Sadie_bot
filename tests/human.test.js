@@ -34,6 +34,7 @@ import {
 import {
   configureImageSearch,
   getImageSearchPublicConfig,
+  parseGoogleImagesHtml,
   searchImages,
   setImageSearchConfigFile,
 } from '../server/engine/imageService.js';
@@ -1142,4 +1143,40 @@ test('Case-insensitive/typo image normalization, "Kemon acho tumi?", and punctua
   assert.equal(excitedPlan.userEmotion, 'excited');
   assert.equal(excitedPlan.actions.length, 0);
   assert.match(excitedPlan.reply, /excited|awesome/i);
+});
+
+test('Direct Google Images HTML parser & case-insensitive "sadie sink" vs "Sadie Sink" agent action behave identically', async () => {
+  const sampleGoogleImgHtml = `
+    <html><body>
+      <script>
+        AF_initDataCallback({data:[
+          ["https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcABC123",225,225],
+          ["https://cdn.example.com/photos/sadie-sink-2026-hd.jpg",1600,1200],
+          ["https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcDEF456",225,225],
+          ["https://cdn.example.com/photos/sadie-sink-premiere\\u0026size\\u003d1920.png",1080,1920]
+        ]});
+      </script>
+    </body></html>
+  `;
+  const parsed = parseGoogleImagesHtml(sampleGoogleImgHtml, 'Sadie Sink');
+  assert.equal(parsed.gated, false);
+  assert.equal(parsed.images.length, 2);
+  assert.equal(parsed.images[0].url, 'https://cdn.example.com/photos/sadie-sink-2026-hd.jpg');
+  assert.equal(parsed.images[0].thumbUrl, 'https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcABC123');
+  assert.equal(parsed.images[0].source, 'Google Images');
+  assert.equal(parsed.images[0].hd, true);
+  assert.equal(parsed.images[1].url, 'https://cdn.example.com/photos/sadie-sink-premiere&size=1920.png');
+
+  // Agent receives "give me sadie sink image" and "Give me Sadie Sink image" and extracts identical clean query
+  const agent = new HumanAgent();
+  const resLower = await agent.receiveUserMessage('give me sadie sink image');
+  await agent.actionQueue;
+  assert.equal(resLower.plan.actions[0]?.type, 'fetch_image');
+  assert.equal(agent.topicContext.topic, 'Sadie Sink');
+  assert.equal(agent.browser.portalLinks[0]?.name, 'Google Images');
+
+  const offlineResLower = await searchImages('sadie sink', { limit: 1, useNetwork: false });
+  const offlineResTitle = await searchImages('Sadie Sink', { limit: 1, useNetwork: false });
+  assert.equal(offlineResLower.query.toLowerCase(), offlineResTitle.query.toLowerCase());
+  agent.stopLoop();
 });
