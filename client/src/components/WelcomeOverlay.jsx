@@ -1,24 +1,28 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Sparkles } from 'lucide-react';
 
 export default function WelcomeOverlay({ userName, onStartBrandType, onComplete }) {
   const [phase, setPhase] = useState('center'); // 'center' -> 'docking'
+  const startBrandRef = useRef(onStartBrandType);
+  const completeRef = useRef(onComplete);
+  startBrandRef.current = onStartBrandType;
+  completeRef.current = onComplete;
 
   useEffect(() => {
     const holdTimer = setTimeout(() => {
       setPhase('docking');
-      onStartBrandType?.();
-    }, 2000);
+      startBrandRef.current?.();
+    }, 750);
 
     const doneTimer = setTimeout(() => {
-      onComplete?.();
-    }, 2700);
+      completeRef.current?.();
+    }, 1430);
 
     return () => {
       clearTimeout(holdTimer);
       clearTimeout(doneTimer);
     };
-  }, [onStartBrandType, onComplete]);
+  }, []);
 
   return (
     <div

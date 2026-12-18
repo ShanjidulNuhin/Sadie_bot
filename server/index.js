@@ -103,11 +103,21 @@ export function createServerApp({ customDataDir } = {}) {
         return res.status(400).json({ error: 'message is required' });
       }
       const session = getAuthSession(req);
+      let updatedUser = session || null;
       const result = await agent.receiveUserMessage(message, {
         userRole: session?.role || 'user',
         userProfile: session || null,
+        onUpdateUserProfile: (patch) => {
+          if (session && session.role !== 'guest') {
+            updatedUser = auth.updateUserProfile(session.id, patch) || updatedUser;
+          }
+          return updatedUser;
+        },
       });
-      res.json(result);
+      res.json({
+        ...(result || {}),
+        ...(updatedUser ? { user: updatedUser } : {}),
+      });
     } catch (err) {
       res.status(500).json({ error: err.message });
     }

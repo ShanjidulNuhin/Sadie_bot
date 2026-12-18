@@ -119,18 +119,31 @@ export class AuthStore {
     }
   }
 
-  issueSession(user) {
-    const token = crypto.randomBytes(24).toString('hex');
-    const sessionUser = {
+  buildSessionUser(user) {
+    return {
       id: user.id,
       name: user.name,
+      originalName: user.originalName || user.name || '',
+      previousNames: Array.isArray(user.previousNames) ? user.previousNames : [],
       username: user.username || '',
       email: user.email || '',
       dateOfBirth: user.dateOfBirth || null,
+      originalDateOfBirth: user.originalDateOfBirth || user.dateOfBirth || null,
+      previousDateOfBirths: Array.isArray(user.previousDateOfBirths)
+        ? user.previousDateOfBirths
+        : [],
       gender: user.gender || '',
+      originalGender: user.originalGender || user.gender || '',
+      previousGenders: Array.isArray(user.previousGenders) ? user.previousGenders : [],
+      personalFacts: Array.isArray(user.personalFacts) ? user.personalFacts : [],
       role: user.role || 'user',
       provider: user.provider || 'local',
     };
+  }
+
+  issueSession(user) {
+    const token = crypto.randomBytes(24).toString('hex');
+    const sessionUser = this.buildSessionUser(user);
     this.sessions.set(token, sessionUser);
     this.saveSessions();
     return { token, user: sessionUser };
@@ -143,16 +156,107 @@ export class AuthStore {
     if (session.role === 'user' && session.provider === 'local') {
       const user = this.users.find((u) => u.id === session.id);
       if (!user) return null;
-      return {
-        ...session,
-        name: user.name,
-        username: user.username || '',
-        email: user.email || '',
-        dateOfBirth: user.dateOfBirth || null,
-        gender: user.gender || '',
-      };
+      return this.buildSessionUser(user);
     }
     return session;
+  }
+
+  updateUserProfile(userId, patch = {}) {
+    if (!userId) return null;
+    const user = this.users.find((u) => u.id === userId);
+    if (!user) return null;
+
+    let changed = false;
+
+    if (!user.originalName && user.name) user.originalName = user.name;
+    if (!Array.isArray(user.previousNames)) user.previousNames = [];
+    if (!user.originalDateOfBirth && user.dateOfBirth) {
+      user.originalDateOfBirth = user.dateOfBirth;
+    }
+    if (!Array.isArray(user.previousDateOfBirths)) user.previousDateOfBirths = [];
+    if (!user.originalGender && user.gender) user.originalGender = user.gender;
+    if (!Array.isArray(user.previousGenders)) user.previousGenders = [];
+    if (!Array.isArray(user.personalFacts)) user.personalFacts = [];
+
+    // Update active Name while preserving originalName & previousNames history
+    if (patch.name) {
+      const nextName = String(patch.name).trim();
+      if (nextName && nextName.toLowerCase() !== String(user.name || '').toLowerCase()) {
+        if (user.name && user.previousNames[user.previousNames.length - 1] !== user.name) {
+          user.previousNames.push(user.name);
+        }
+        user.name = nextName;
+        changed = true;
+      } else if (nextName && nextName !== user.name) {
+        user.name = nextName;
+        changed = true;
+      }
+    }
+
+    // Update active Date of Birth while preserving originalDateOfBirth & previousDateOfBirths
+    if (patch.dateOfBirth && /^\d{4}-\d{2}-\d{2}$/.test(String(patch.dateOfBirth).trim())) {
+      const nextDob = String(patch.dateOfBirth).trim();
+      if (nextDob !== user.dateOfBirth) {
+        if (
+          user.dateOfBirth &&
+          user.previousDateOfBirths[user.previousDateOfBirths.length - 1] !== user.dateOfBirth
+        ) {
+          user.previousDateOfBirths.push(user.dateOfBirth);
+        }
+        user.dateOfBirth = nextDob;
+        changed = true;
+      }
+    }
+
+    // Update active Gender while preserving originalGender & previousGenders
+    if (patch.gender) {
+      const nextGender = normalizeGender(patch.gender);
+      if (nextGender && nextGender !== user.gender) {
+        if (user.gender && user.previousGenders[user.previousGenders.length - 1] !== user.gender) {
+          user.previousGenders.push(user.gender);
+        }
+        user.gender = nextGender;
+        changed = true;
+      }
+    }
+
+    // Store personal facts user shares about themselves
+    if (Array.isArray(patch.facts) && patch.facts.length > 0) {
+      for (const f of patch.facts) {
+        if (!f?.value) continue;
+        const key = String(f.key || 'personal_note').trim().toLowerCase();
+        const label = String(f.label || 'Info').trim();
+        const val = String(f.value).trim();
+        const existingIdx = user.personalFacts.findIndex(
+          (item) => item.key === key && key !== 'preference' && key !== 'personal_note'
+        );
+        const record = { key, label, value: val, updatedAt: new Date().toISOString() };
+        if (existingIdx >= 0) {
+          user.personalFacts[existingIdx] = record;
+        } else {
+          const dup = user.personalFacts.some(
+            (item) => item.key === key && item.value.toLowerCase() === val.toLowerCase()
+          );
+          if (!dup) user.personalFacts.unshift(record);
+        }
+        changed = true;
+      }
+      if (user.personalFacts.length > 40) {
+        user.personalFacts = user.personalFacts.slice(0, 40);
+      }
+    }
+
+    const updatedSessionUser = this.buildSessionUser(user);
+    if (changed) {
+      this.saveUsers();
+      for (const [tok, sess] of this.sessions.entries()) {
+        if (sess && sess.id === user.id) {
+          this.sessions.set(tok, updatedSessionUser);
+        }
+      }
+      this.saveSessions();
+    }
+    return updatedSessionUser;
   }
 
   logout(token) {
@@ -213,8 +317,15 @@ export class AuthStore {
     const newUser = {
       id: `usr_${Date.now().toString(36)}_${crypto.randomBytes(3).toString('hex')}`,
       name: cleanName,
+      originalName: cleanName,
+      previousNames: [],
       gender: cleanGender,
+      originalGender: cleanGender,
+      previousGenders: [],
       dateOfBirth: cleanDob,
+      originalDateOfBirth: cleanDob,
+      previousDateOfBirths: [],
+      personalFacts: [],
       username,
       email: cleanEmail,
       passwordHash: hashPassword(rawPassword),

@@ -89,8 +89,11 @@ export class MemoryStore {
     return entry;
   }
 
-  addSemantic(key, value, confidence = 0.8) {
+  addSemantic(key, value, confidence = 0.8, { replaceKey = false } = {}) {
     const normalizedKey = String(key).trim().toLowerCase();
+    if (replaceKey) {
+      this.semantic = this.semantic.filter((s) => s.key !== normalizedKey);
+    }
     const existing = this.semantic.find((s) => s.key === normalizedKey && s.value.toLowerCase() === value.toLowerCase());
     if (existing) {
       existing.confidence = Math.min(1, Math.max(existing.confidence, confidence));
@@ -112,9 +115,33 @@ export class MemoryStore {
    */
   extractFactsFromText(text) {
     const lower = text.toLowerCase();
-    const nameMatch = text.match(/\bmy name is ([a-zA-Z][a-zA-Z\s'-]{1,24})/i);
+    const nameMatch =
+      text.match(/\bmy\s+(?:new\s+|current\s+)?name\s+is\s+([a-zA-Z][a-zA-Z\s'-]{1,24})/i) ||
+      text.match(/\b(?:call\s+me|change\s+my\s+name\s+to)\s+([a-zA-Z][a-zA-Z\s'-]{1,24})/i);
     if (nameMatch) {
-      this.addSemantic('user_name', `User's name is ${nameMatch[1].trim()}.`, 0.95);
+      const nextName = nameMatch[1].trim().replace(/[.!?,;:]+$/, '');
+      const prev = this.semantic.find((s) => s.key === 'user_name');
+      if (prev && !prev.value.toLowerCase().includes(nextName.toLowerCase())) {
+        this.addSemantic('previous_user_name', prev.value, 0.9);
+      }
+      this.addSemantic('user_name', `User's name is ${nextName}.`, 0.98, { replaceKey: true });
+    }
+    const liveMatch = text.match(/\bi\s+(?:currently\s+)?(?:live|stay)\s+in\s+([^.!?\n]{2,45})/i);
+    if (liveMatch) {
+      this.addSemantic('user_location', `User lives in ${liveMatch[1].trim()}.`, 0.9, { replaceKey: true });
+    }
+    const workMatch = text.match(/\b(?:i\s+work\s+as\s+(?:a|an)\s+|my\s+job\s+is\s+)([^.!?\n]{2,45})/i);
+    if (workMatch) {
+      this.addSemantic('user_occupation', `User works as ${workMatch[1].trim()}.`, 0.9, { replaceKey: true });
+    }
+    const favMatch = text.match(/\bmy\s+favou?rite\s+([a-zA-Z\s]{2,25}?)\s+is\s+([^.!?\n]{1,50})/i);
+    if (favMatch) {
+      this.addSemantic(
+        `user_favorite_${favMatch[1].trim().toLowerCase().replace(/\s+/g, '_')}`,
+        `User's favorite ${favMatch[1].trim().toLowerCase()} is ${favMatch[2].trim()}.`,
+        0.9,
+        { replaceKey: true }
+      );
     }
     const likeMatch = text.match(/\bi (?:really )?(?:like|love|prefer|enjoy) ([^.!?\n]{3,60})/i);
     if (likeMatch) {

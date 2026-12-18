@@ -47,19 +47,49 @@ export class BrainAdapter {
   /**
    * Plan a human response + optional autonomous browser actions from user input
    */
-  async thinkAndPlan({ userMessage, stateSnapshot, memories, browserSnapshot, recentChat = [], topicContext = null }) {
+  async thinkAndPlan({
+    userMessage,
+    stateSnapshot,
+    memories,
+    browserSnapshot,
+    recentChat = [],
+    topicContext = null,
+    userProfile = null,
+  }) {
     if (this.provider !== 'heuristic') {
       try {
-        const llmResult = await this.callLLM({ userMessage, stateSnapshot, memories, browserSnapshot, recentChat, topicContext });
+        const llmResult = await this.callLLM({
+          userMessage,
+          stateSnapshot,
+          memories,
+          browserSnapshot,
+          recentChat,
+          topicContext,
+          userProfile,
+        });
         if (llmResult) return llmResult;
       } catch (err) {
         // Gracefully fall back to built-in heuristic brain and surface note
-        const fallback = this.heuristicPlan({ userMessage, stateSnapshot, memories, recentChat, topicContext });
+        const fallback = this.heuristicPlan({
+          userMessage,
+          stateSnapshot,
+          memories,
+          recentChat,
+          topicContext,
+          userProfile,
+        });
         fallback.thought = `(LLM fallback: ${err.message}) ${fallback.thought}`;
         return fallback;
       }
     }
-    return this.heuristicPlan({ userMessage, stateSnapshot, memories, recentChat, topicContext });
+    return this.heuristicPlan({
+      userMessage,
+      stateSnapshot,
+      memories,
+      recentChat,
+      topicContext,
+      userProfile,
+    });
   }
 
   async callLLM({ userMessage, stateSnapshot, memories, browserSnapshot }) {
@@ -160,7 +190,14 @@ Respond ONLY with valid JSON matching:
   /**
    * Built-in zero-dependency human persona & planner
    */
-  heuristicPlan({ userMessage, stateSnapshot, memories, recentChat = [], topicContext = null }) {
+  heuristicPlan({
+    userMessage,
+    stateSnapshot,
+    memories,
+    recentChat = [],
+    topicContext = null,
+    userProfile = null,
+  }) {
     const text = normalizeUserIntentText(userMessage);
     const lower = text.toLowerCase();
     const utterance = classifyUtterance(text, userMessage);
@@ -168,6 +205,12 @@ Respond ONLY with valid JSON matching:
     const mood = emotions.mood;
 
     const userNameFact = memories.semantic.find((s) => s.key === 'user_name');
+    const factExtractedName = userNameFact?.value?.match(/User's name is ([^.]+)/i)?.[1]?.trim() || '';
+    const activeUserName =
+      userProfile && userProfile.role !== 'guest' && userProfile.name
+        ? userProfile.name
+        : factExtractedName;
+    const nameComma = activeUserName ? `, ${activeUserName}` : '';
     const energyPct = Math.round(drives.energy * 100);
     const lastBotMsg = [...recentChat].reverse().find((m) => m.sender === 'human')?.text || '';
     const activeTopic = topicContext?.topic || '';
@@ -186,7 +229,7 @@ Respond ONLY with valid JSON matching:
     if (/\b(rest|sleep|take a break|nap|coffee break)\b/.test(lower)) {
       return {
         thought: `My energy is at ${energyPct}%. Stepping back for a breather sounds genuinely nice.`,
-        reply: `${moodTone}Good call — I'll step away for a quick breather to recharge and stretch a bit.`,
+        reply: `${moodTone}Good call${nameComma} — I'll step away for a quick breather to recharge and stretch a bit.`,
         actions: [{ type: 'take_rest' }],
       };
     }
@@ -195,7 +238,7 @@ Respond ONLY with valid JSON matching:
     if (/\b(how are you|how do you feel|what's your mood|are you tired|remember)\b/.test(lower)) {
       const recentMem = memories.episodic[0]?.summary;
       const memoryLine = recentMem ? ` Earlier I remember: "${recentMem}".` : '';
-      const nameLine = userNameFact ? ` Good talking to you again!` : '';
+      const nameLine = activeUserName ? ` Good talking to you again, ${activeUserName}!` : '';
       return {
         thought: `Checking in with myself: ${mood}, ${energyPct}% energy during ${time.phase}.`,
         reply: `I'm doing pretty well — feeling ${mood} right now, with about ${energyPct}% energy and ${Math.round(drives.focus * 100)}% focus.${nameLine}${memoryLine}`,
@@ -489,15 +532,15 @@ Respond ONLY with valid JSON matching:
     // 8. Natural human-to-human random conversation
     if (/\b(hi|hello|hey|good morning|good afternoon|good evening|what'?s up|sup|yo)\b/i.test(lower)) {
       const greetings = [
-        `Hey! How's your day going so far?`,
-        `Hi there! Good to talk to you — what's new?`,
-        `Hey! I'm feeling pretty ${mood} right now. What's on your mind?`,
+        `Hey${nameComma}! How's your day going so far?`,
+        `Hi there${nameComma}! Good to talk to you — what's new?`,
+        `Hey${nameComma}! I'm feeling pretty ${mood} right now. What's on your mind?`,
       ];
       const pick = greetings[Math.floor(Math.random() * greetings.length)];
       return {
         speechAct: utterance.speechAct,
         userEmotion: detectedEmotion,
-        thought: `${userNameFact ? 'Nice hearing from them again.' : 'Friendly greeting.'} Mood is ${mood}.`,
+        thought: `${activeUserName ? `Greeting ${activeUserName}.` : 'Friendly greeting.'} Mood is ${mood}.`,
         reply: `${moodTone}${pick}`,
         actions: [],
       };
@@ -509,7 +552,7 @@ Respond ONLY with valid JSON matching:
         speechAct: utterance.speechAct,
         userEmotion: detectedEmotion,
         thought: `Nice! Remembering the user's name is ${name}.`,
-        reply: `Nice to meet you, ${name}! I'll remember that. How's everything going with you today?`,
+        reply: `Nice to meet you, ${name}! I'll remember that and call you ${name} from now on. How's everything going with you today?`,
         actions: [],
       };
     }
@@ -519,7 +562,7 @@ Respond ONLY with valid JSON matching:
         speechAct: utterance.speechAct,
         userEmotion: 'grateful',
         thought: 'User thanked me — feeling appreciated.',
-        reply: `Anytime! Always happy to hang out or help with whatever you need.`,
+        reply: `Anytime${nameComma}! Always happy to hang out or help with whatever you need.`,
         actions: [],
       };
     }

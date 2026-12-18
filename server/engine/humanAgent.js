@@ -14,6 +14,11 @@ import {
   formatBirthDateWithMonth,
 } from './birthdayUtils.js';
 import {
+  detectUserProfileQuery,
+  extractUserProfileUpdates,
+  formatPersonalFactsSummary,
+} from './userProfileMemory.js';
+import {
   extractNumberValue,
   localizeReplyText,
   understandUserInput,
@@ -273,15 +278,48 @@ export class HumanAgent extends EventEmitter {
   /**
    * Handle a message or task request from the user
    */
-  async receiveUserMessage(text, { userRole = 'user', userProfile = undefined } = {}) {
+  async receiveUserMessage(
+    text,
+    { userRole = 'user', userProfile = undefined, onUpdateUserProfile = null } = {}
+  ) {
     const clean = String(text || '').trim();
     if (!clean) return null;
+
+    let activeProfile = userProfile ? { ...userProfile } : null;
 
     this.addChatMessage('user', clean);
     this.state.applyEvent('user_message', 1);
     this.memory.extractFactsFromText(clean);
     this.state.activity = 'thinking';
     this.broadcastState();
+
+    // Detect user-provided updates to Name, Birth Date, Gender, or personal info
+    const profileUpdates = extractUserProfileUpdates(clean);
+    const hasProfileMutation = Boolean(
+      profileUpdates.name ||
+        profileUpdates.dateOfBirth ||
+        profileUpdates.gender ||
+        profileUpdates.facts.length > 0
+    );
+    if (hasProfileMutation) {
+      if (typeof onUpdateUserProfile === 'function') {
+        const persisted = onUpdateUserProfile(profileUpdates);
+        if (persisted) activeProfile = persisted;
+      } else if (userProfile === undefined) {
+        if (profileUpdates.dateOfBirth) {
+          this.memory.addSemantic('user_dob', profileUpdates.dateOfBirth, 0.98, { replaceKey: true });
+        }
+        if (profileUpdates.gender) {
+          this.memory.addSemantic('user_gender', profileUpdates.gender, 0.98, { replaceKey: true });
+        }
+      }
+      if (profileUpdates.dateOfBirth) {
+        this.memory.addSemantic('user_dob', profileUpdates.dateOfBirth, 0.98, { replaceKey: true });
+      }
+      if (profileUpdates.gender) {
+        this.memory.addSemantic('user_gender', profileUpdates.gender, 0.98, { replaceKey: true });
+      }
+    }
 
     const understood = await understandUserInput(clean);
     const normalizedClean = understood.normalizedText || clean;
@@ -552,11 +590,177 @@ export class HumanAgent extends EventEmitter {
       return { reply: replyMsg, awaitingCount: true, topic };
     }
 
-    // Birth date & Age recall from user's remembered profile
+    // 1. User profile queries: previous/current name, previous birthday, previous/current gender, or personal info recall
+    const profileQuery = detectUserProfileQuery(normalizedClean) || detectUserProfileQuery(clean);
+    if (profileQuery) {
+      this.state.activity = 'awake_idle';
+      const fallbackName =
+        this.memory.semantic.find((s) => s.key === 'user_name')?.value?.match(/User's name is ([^.]+)/i)?.[1] || '';
+      const fallbackPrevName =
+        this.memory.semantic.find((s) => s.key === 'previous_user_name')?.value?.match(/User's name is ([^.]+)/i)?.[1] || '';
+      const currentName =
+        (activeProfile && activeProfile.role !== 'guest' ? activeProfile.name : '') || fallbackName;
+      const originalName = activeProfile?.originalName || fallbackPrevName || currentName;
+      const previousNames = activeProfile?.previousNames || (fallbackPrevName ? [fallbackPrevName] : []);
+
+      const currentDob =
+        activeProfile?.dateOfBirth ||
+        (userProfile === undefined ? this.memory.semantic.find((s) => s.key === 'user_dob')?.value : null) ||
+        null;
+      const originalDob = activeProfile?.originalDateOfBirth || currentDob;
+      const prevDobs = activeProfile?.previousDateOfBirths || [];
+
+      const currentGender =
+        activeProfile?.gender ||
+        (userProfile === undefined ? this.memory.semantic.find((s) => s.key === 'user_gender')?.value : '') ||
+        '';
+      const originalGender = activeProfile?.originalGender || currentGender;
+      const prevGenders = activeProfile?.previousGenders || [];
+
+      let replyText = '';
+
+      if (profileQuery.type === 'previous_name') {
+        if (originalName && currentName && originalName !== currentName) {
+          const otherPrev = previousNames.filter((n) => n !== originalName && n !== currentName);
+          const extraStr = otherPrev.length > 0 ? ` (and before now: ${otherPrev.join(', ')})` : '';
+          replyText = `Your previous name from when you created your account was ${originalName}${extraStr}, and right now I call you ${currentName}.`;
+        } else if (previousNames.length > 0) {
+          replyText = `Your previous name was ${previousNames[0]}, and right now I call you ${currentName}.`;
+        } else if (currentName) {
+          replyText = `Your name hasn't changed — it's ${currentName}.`;
+        } else {
+          replyText = `I don't have a previous name saved on this account yet.`;
+        }
+      } else if (profileQuery.type === 'current_name') {
+        replyText = currentName
+          ? `Your name is ${currentName}!`
+          : `I don't have your name saved yet — you can tell me anytime by saying "My name is ...".`;
+      } else if (profileQuery.type === 'previous_birthdate') {
+        if (originalDob && currentDob && originalDob !== currentDob) {
+          replyText = `Your previous birth date from your account creation was ${formatBirthDateWithMonth(originalDob)}, and your updated birth date is ${formatBirthDateWithMonth(currentDob)}.`;
+        } else if (prevDobs.length > 0) {
+          replyText = `Your previous birth date was ${formatBirthDateWithMonth(prevDobs[0])}, and your current birth date is ${formatBirthDateWithMonth(currentDob)}.`;
+        } else if (currentDob) {
+          replyText = `Your birth date hasn't been changed — it's ${formatBirthDateWithMonth(currentDob)}.`;
+        } else {
+          replyText = `I don't have a previous birth date saved right now.`;
+        }
+      } else if (profileQuery.type === 'previous_gender') {
+        if (originalGender && currentGender && originalGender !== currentGender) {
+          replyText = `Your previous gender from when you created your account was ${originalGender}, and your current gender is ${currentGender}.`;
+        } else if (prevGenders.length > 0) {
+          replyText = `Your previous gender was ${prevGenders[0]}, and your current gender is ${currentGender}.`;
+        } else if (currentGender) {
+          replyText = `Your gender hasn't been changed — it's ${currentGender}.`;
+        } else {
+          replyText = `I don't have a previous gender saved right now.`;
+        }
+      } else if (profileQuery.type === 'current_gender') {
+        replyText = currentGender
+          ? `Your gender is ${currentGender}.`
+          : `I don't have your gender saved right now.`;
+      } else if (profileQuery.type === 'all_about_me') {
+        const age = currentDob ? calculateAge(currentDob) : null;
+        const storedFacts = activeProfile?.personalFacts || [];
+        const memFacts = this.memory.semantic
+          .filter((s) => s.key.startsWith('user_') && s.key !== 'user_name' && s.key !== 'user_dob' && s.key !== 'user_gender')
+          .map((s) => ({ key: s.key, label: 'Remembered', value: s.value }));
+        const summaryItems = formatPersonalFactsSummary(activeProfile, [...storedFacts, ...memFacts], age);
+        replyText =
+          summaryItems.length > 0
+            ? `Here is what I remember about you: ${summaryItems.join(' | ')}.`
+            : `I don't have much personal info saved for you yet — feel free to tell me about yourself!`;
+      } else if (profileQuery.type === 'specific_fact') {
+        const storedFacts = activeProfile?.personalFacts || [];
+        const hint = (profileQuery.topicHint || '').toLowerCase();
+        const rawHint = (profileQuery.rawHint || '').toLowerCase();
+        const matched =
+          storedFacts.find((f) => f.key === hint) ||
+          storedFacts.find((f) => f.key.includes(rawHint) || f.label.toLowerCase().includes(rawHint));
+        const memMatched = !matched
+          ? this.memory.semantic.find(
+              (s) =>
+                s.key.includes(hint) ||
+                s.key.includes(rawHint) ||
+                s.value.toLowerCase().includes(rawHint)
+            )
+          : null;
+        if (matched) {
+          replyText = `You told me your ${matched.label.toLowerCase()} is ${matched.value}.`;
+        } else if (memMatched) {
+          replyText = memMatched.value;
+        } else {
+          replyText = `I don't think you've told me about your ${profileQuery.rawHint || 'info'} yet — tell me and I'll remember it!`;
+        }
+      }
+
+      const finalProfileReply =
+        userLang && userLang !== 'en' ? await localizeReplyText(replyText, userLang) : replyText;
+      this.addThought(`Answered user profile memory query (${profileQuery.type}).`, 'reasoning');
+      const replyMsg = this.addChatMessage('human', finalProfileReply);
+      this.broadcastState();
+      return { reply: replyMsg, profileQuery: profileQuery.type };
+    }
+
+    // 2. Acknowledge explicit Name / Birth Date / Gender updates right away when the user shared a change
+    if (profileUpdates.name || profileUpdates.dateOfBirth || profileUpdates.gender) {
+      this.state.activity = 'awake_idle';
+      const ackParts = [];
+      if (profileUpdates.name) {
+        const activeNameNow = activeProfile?.name || profileUpdates.name;
+        const orig = activeProfile?.originalName;
+        ackParts.push(
+          `I'll remember your name is ${activeNameNow} and call you ${activeNameNow} from now on${
+            orig && orig.toLowerCase() !== activeNameNow.toLowerCase()
+              ? ` (and I'll still remember your account name ${orig})`
+              : ''
+          }`
+        );
+      }
+      if (profileUpdates.dateOfBirth) {
+        ackParts.push(
+          `I've updated your birth date to ${formatBirthDateWithMonth(profileUpdates.dateOfBirth)} while keeping your previous record`
+        );
+      }
+      if (profileUpdates.gender) {
+        ackParts.push(
+          `I've updated your gender to ${profileUpdates.gender} while keeping your previous record`
+        );
+      }
+      const greetingPrefix = activeProfile?.name ? `Got it, ${activeProfile.name}! ` : 'Got it! ';
+      const ackText = await localizeReplyText(`${greetingPrefix}${ackParts.join(', and ')}.`, userLang);
+      this.addThought(`Saved user profile update while preserving previous history.`, 'reasoning');
+      const replyMsg = this.addChatMessage('human', ackText);
+      this.broadcastState();
+      return { reply: replyMsg, profileUpdated: true };
+    }
+
+    if (
+      profileUpdates.facts.length > 0 &&
+      !/\b(?:image|images|photo|photos|picture|pictures|research|paper|papers|search|google|weather|movie|list)\b/i.test(
+        normalizedClean
+      )
+    ) {
+      this.state.activity = 'awake_idle';
+      const summaryFact = profileUpdates.facts
+        .map((f) => `${f.label}: ${f.value}`)
+        .join(', ');
+      const greetingPrefix = activeProfile?.name ? `Got it, ${activeProfile.name}! ` : 'Got it! ';
+      const factAck = await localizeReplyText(
+        `${greetingPrefix}I'll remember that about you (${summaryFact}).`,
+        userLang
+      );
+      this.addThought(`Remembered user personal info: ${summaryFact}.`, 'reasoning');
+      const replyMsg = this.addChatMessage('human', factAck);
+      this.broadcastState();
+      return { reply: replyMsg, rememberedFacts: profileUpdates.facts };
+    }
+
+    // 3. Birth date & Age recall from user's remembered profile
     const birthdayIntent = detectBirthdayOrAgeQuery(normalizedClean);
     if (birthdayIntent) {
       const rememberedDob =
-        userProfile?.dateOfBirth ||
+        activeProfile?.dateOfBirth ||
         (userProfile === undefined
           ? this.memory.semantic.find((s) => s.key === 'user_dob')?.value
           : null) ||
@@ -619,6 +823,7 @@ export class HumanAgent extends EventEmitter {
       browserSnapshot: this.browser.getSnapshot(),
       recentChat: this.chatHistory.slice(-8),
       topicContext: this.topicContext,
+      userProfile: activeProfile,
     });
 
     this.addThought(plan.thought, 'reasoning');

@@ -1180,3 +1180,143 @@ test('Direct Google Images HTML parser & case-insensitive "sadie sink" vs "Sadie
   assert.equal(offlineResLower.query.toLowerCase(), offlineResTitle.query.toLowerCase());
   agent.stopLoop();
 });
+
+test('Software remembers user profile, switches to new name while preserving previous name/birthday/gender, and recalls personal info', async () => {
+  const tmpData = fs.mkdtempSync(path.join(os.tmpdir(), 'vh-profile-'));
+  const prevOffline = process.env.VIEWLIKE_OFFLINE;
+  process.env.VIEWLIKE_OFFLINE = '1';
+  const { app, agent } = createServerApp({ customDataDir: tmpData });
+  const server = app.listen(0);
+  const { port } = server.address();
+
+  try {
+    const base = `http://127.0.0.1:${port}`;
+
+    // 1. Create account with full name "Shanjidul Islam", gender "Male", DOB "2001-05-14"
+    const reg = await fetch(`${base}/api/auth/signup`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name: 'Shanjidul Islam',
+        gender: 'Male',
+        dateOfBirth: '2001-05-14',
+        email: 'shanjidul@gmail.com',
+        password: 'password123',
+        confirmPassword: 'password123',
+      }),
+    });
+    assert.equal(reg.status, 200);
+
+    const login = await fetch(`${base}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ identifier: 'shanjidul@gmail.com', password: 'password123' }),
+    });
+    const loginJson = await login.json();
+    assert.equal(login.status, 200);
+    const token = loginJson.token;
+    assert.equal(loginJson.user.name, 'Shanjidul Islam');
+
+    // 2. User tells software his name is "Nuhin" -> software calls him Nuhin AND remembers Shanjidul Islam
+    const nameChange = await fetch(`${base}/api/chat`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-auth-token': token },
+      body: JSON.stringify({ message: 'my name is Nuhin' }),
+    });
+    const nameChangeJson = await nameChange.json();
+    assert.equal(nameChangeJson.user.name, 'Nuhin');
+    assert.equal(nameChangeJson.user.originalName, 'Shanjidul Islam');
+    assert.match(nameChangeJson.reply.text, /Nuhin/i);
+
+    // 3. Greeting addresses user as "Nuhin", not "Shanjidul"
+    const hiRes = await fetch(`${base}/api/chat`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-auth-token': token },
+      body: JSON.stringify({ message: 'hello' }),
+    });
+    const hiJson = await hiRes.json();
+    assert.match(hiJson.reply.text, /Nuhin/);
+    assert.doesNotMatch(hiJson.reply.text, /Shanjidul/);
+
+    // 4. Ask for previous name -> software recalls full account-creation name "Shanjidul Islam"
+    const prevNameRes = await fetch(`${base}/api/chat`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-auth-token': token },
+      body: JSON.stringify({ message: 'what was my previous name?' }),
+    });
+    const prevNameJson = await prevNameRes.json();
+    assert.match(prevNameJson.reply.text, /Shanjidul Islam/);
+    assert.match(prevNameJson.reply.text, /Nuhin/);
+
+    // 5. Update birthday & gender and verify both current and previous values are remembered
+    await fetch(`${base}/api/chat`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-auth-token': token },
+      body: JSON.stringify({ message: 'my birth date is June 20, 2000' }),
+    });
+    await fetch(`${base}/api/chat`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-auth-token': token },
+      body: JSON.stringify({ message: 'my gender is Other' }),
+    });
+
+    const curDob = await fetch(`${base}/api/chat`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-auth-token': token },
+      body: JSON.stringify({ message: 'what is my birth date?' }),
+    });
+    assert.match((await curDob.json()).reply.text, /June 20, 2000/);
+
+    const prevDob = await fetch(`${base}/api/chat`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-auth-token': token },
+      body: JSON.stringify({ message: 'what was my previous birth date?' }),
+    });
+    assert.match((await prevDob.json()).reply.text, /May 14, 2001/);
+
+    const curGender = await fetch(`${base}/api/chat`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-auth-token': token },
+      body: JSON.stringify({ message: 'what is my gender?' }),
+    });
+    assert.match((await curGender.json()).reply.text, /Other/);
+
+    const prevGender = await fetch(`${base}/api/chat`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-auth-token': token },
+      body: JSON.stringify({ message: 'what was my previous gender?' }),
+    });
+    assert.match((await prevGender.json()).reply.text, /Male/);
+
+    // 6. Share additional personal info -> remembered and recalled
+    await fetch(`${base}/api/chat`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-auth-token': token },
+      body: JSON.stringify({ message: 'I live in Dhaka and my favorite color is cyan' }),
+    });
+
+    const whereRes = await fetch(`${base}/api/chat`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-auth-token': token },
+      body: JSON.stringify({ message: 'where do i live?' }),
+    });
+    assert.match((await whereRes.json()).reply.text, /Dhaka/);
+
+    const allInfoRes = await fetch(`${base}/api/chat`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-auth-token': token },
+      body: JSON.stringify({ message: 'what do you know about me?' }),
+    });
+    const allInfoText = (await allInfoRes.json()).reply.text;
+    assert.match(allInfoText, /Nuhin/);
+    assert.match(allInfoText, /Shanjidul Islam/);
+    assert.match(allInfoText, /Dhaka/);
+    assert.match(allInfoText, /cyan/i);
+  } finally {
+    agent.stopLoop();
+    await new Promise((resolve) => server.close(resolve));
+    fs.rmSync(tmpData, { recursive: true, force: true });
+    if (prevOffline === undefined) delete process.env.VIEWLIKE_OFFLINE;
+    else process.env.VIEWLIKE_OFFLINE = prevOffline;
+  }
+});

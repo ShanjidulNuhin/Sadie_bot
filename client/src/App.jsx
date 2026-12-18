@@ -616,6 +616,12 @@ export default function App() {
         body: JSON.stringify({ message: msg }),
       });
       const data = await res.json().catch(() => null);
+      if (data?.user) {
+        setAuthUser(data.user);
+        if (data.user.role !== 'guest' && data.user.name) {
+          setTypedBrandName(data.user.name);
+        }
+      }
       if (data?.requiresLogin) {
         navigateToPage('login', {
           reason: 'Guest accounts cannot review more than 2 research papers. Please sign in to continue.',
