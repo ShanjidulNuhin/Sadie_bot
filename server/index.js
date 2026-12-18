@@ -188,11 +188,31 @@ export function createServerApp({ customDataDir } = {}) {
       agent.stopCurrentTask();
     } else if (action === 'clear_memories') {
       agent.memory.clear(false);
+      agent.resetBehaviorProfile();
       agent.syncActiveSession();
-      agent.addThought('Cleared memory bank for this chat.', 'system');
+      agent.addThought('Cleared memory bank and behavior profile for this chat.', 'system');
     }
     agent.broadcastState();
     res.json(agent.getFullSnapshot());
+  });
+
+  // Record UI view interactions (image big-screen, research clicks) for user interest analytics
+  app.post('/api/behavior/view', (req, res) => {
+    const { topic, kind = 'image', count = 1 } = req.body || {};
+    const session = getAuthSession(req);
+    const updatedProfile = agent.recordUiView({
+      topic,
+      kind,
+      count,
+      baseProfile: session?.behaviorProfile || null,
+      onUpdateUserProfile: (patch) => {
+        if (session && session.role !== 'guest') {
+          return auth.updateUserProfile(session.id, patch);
+        }
+        return null;
+      },
+    });
+    res.json({ ok: true, behaviorAnalysis: updatedProfile });
   });
 
   // Allow user direct clicks on the virtual browser too

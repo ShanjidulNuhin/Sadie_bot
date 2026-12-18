@@ -136,6 +136,7 @@ export class AuthStore {
       originalGender: user.originalGender || user.gender || '',
       previousGenders: Array.isArray(user.previousGenders) ? user.previousGenders : [],
       personalFacts: Array.isArray(user.personalFacts) ? user.personalFacts : [],
+      behaviorProfile: user.behaviorProfile || null,
       role: user.role || 'user',
       provider: user.provider || 'local',
     };
@@ -244,6 +245,11 @@ export class AuthStore {
       if (user.personalFacts.length > 40) {
         user.personalFacts = user.personalFacts.slice(0, 40);
       }
+    }
+
+    if (patch.behaviorProfile && typeof patch.behaviorProfile === 'object') {
+      user.behaviorProfile = patch.behaviorProfile;
+      changed = true;
     }
 
     const updatedSessionUser = this.buildSessionUser(user);

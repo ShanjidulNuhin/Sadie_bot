@@ -1410,3 +1410,95 @@ test('User identity ("Your name is ...", "You are ..."), combined/single info as
     else process.env.VIEWLIKE_OFFLINE = prevOffline;
   }
 });
+
+test('User Behavior, Mentality & Interest Analytics track chats/views and answer behavior & interest queries', async () => {
+  const tmpData = fs.mkdtempSync(path.join(os.tmpdir(), 'vh-behavior-'));
+  const prevOffline = process.env.VIEWLIKE_OFFLINE;
+  process.env.VIEWLIKE_OFFLINE = '1';
+  const { app, agent } = createServerApp({ customDataDir: tmpData });
+  const server = app.listen(0);
+  const { port } = server.address();
+
+  try {
+    const base = `http://127.0.0.1:${port}`;
+    await fetch(`${base}/api/auth/signup`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name: 'Shanjidul',
+        gender: 'Male',
+        dateOfBirth: '2001-05-14',
+        email: 'behavior@gmail.com',
+        password: 'password123',
+        confirmPassword: 'password123',
+      }),
+    });
+    const login = await fetch(`${base}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ identifier: 'behavior@gmail.com', password: 'password123' }),
+    });
+    const token = (await login.json()).token;
+
+    // 1. User interacts with repeated image searches, views, and positive/curious messages
+    await fetch(`${base}/api/chat`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-auth-token': token },
+      body: JSON.stringify({ message: 'give me 3 sadie sink images' }),
+    });
+    await agent.actionQueue;
+
+    await fetch(`${base}/api/chat`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-auth-token': token },
+      body: JSON.stringify({ message: 'give me 4 more' }),
+    });
+    await agent.actionQueue;
+
+    await fetch(`${base}/api/behavior/view`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-auth-token': token },
+      body: JSON.stringify({ topic: 'Sadie Sink', kind: 'image', count: 2 }),
+    });
+
+    await fetch(`${base}/api/chat`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-auth-token': token },
+      body: JSON.stringify({ message: 'i am super excited today!' }),
+    });
+
+    // 2. Ask what user looks at / shows interest in most
+    const interestRes = await fetch(`${base}/api/chat`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-auth-token': token },
+      body: JSON.stringify({ message: 'what do i look at most?' }),
+    });
+    const interestJson = await interestRes.json();
+    assert.match(interestJson.reply.text, /Images & Visuals/i);
+    assert.match(interestJson.reply.text, /Sadie Sink/i);
+
+    // 3. Ask for behavior & mentality analysis
+    const behaviorRes = await fetch(`${base}/api/chat`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-auth-token': token },
+      body: JSON.stringify({ message: 'analyze my behavior and mentality' }),
+    });
+    const behaviorJson = await behaviorRes.json();
+    assert.ok(behaviorJson.behaviorAnalysis);
+    assert.ok(behaviorJson.behaviorAnalysis.totalMessages >= 3);
+    assert.equal(behaviorJson.behaviorAnalysis.topInterests[0].topic, 'Sadie Sink');
+    assert.match(behaviorJson.reply.text, /Curiosity:|Directness:|Positivity:/i);
+
+    // 4. Snapshot exposes live behaviorAnalysis for UI dashboard
+    const stateRes = await fetch(`${base}/api/state`);
+    const stateJson = await stateRes.json();
+    assert.ok(stateJson.behaviorAnalysis);
+    assert.equal(stateJson.behaviorAnalysis.topInterests[0].topic, 'Sadie Sink');
+  } finally {
+    agent.stopLoop();
+    await new Promise((resolve) => server.close(resolve));
+    fs.rmSync(tmpData, { recursive: true, force: true });
+    if (prevOffline === undefined) delete process.env.VIEWLIKE_OFFLINE;
+    else process.env.VIEWLIKE_OFFLINE = prevOffline;
+  }
+});

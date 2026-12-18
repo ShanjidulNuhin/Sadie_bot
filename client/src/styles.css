@@ -1968,3 +1968,110 @@ body {
     transform: translateY(0) scale(1);
   }
 }
+
+/* User Behavior, Mentality & Interest Analytics Card */
+.behavior-card {
+  background: rgba(15, 23, 42, 0.86);
+  border: 1px solid rgba(34, 211, 238, 0.3);
+  border-radius: 10px;
+  padding: 10px 11px;
+  margin-bottom: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.behavior-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12px;
+  font-weight: 700;
+  color: #a5f3fc;
+}
+
+.behavior-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.behavior-pill {
+  font-size: 10px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: rgba(99, 102, 241, 0.16);
+  border: 1px solid rgba(99, 102, 241, 0.4);
+  color: #c7d2fe;
+  font-weight: 600;
+}
+
+.behavior-pill.mentality {
+  background: rgba(34, 211, 238, 0.14);
+  border-color: rgba(34, 211, 238, 0.4);
+  color: #a5f3fc;
+}
+
+.behavior-pill.mood {
+  background: rgba(244, 114, 182, 0.14);
+  border-color: rgba(244, 114, 182, 0.4);
+  color: #fbcfe8;
+}
+
+.behavior-summary-text {
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.45;
+  color: #cbd5e1;
+}
+
+.behavior-sublabel {
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--muted);
+  margin-top: 2px;
+}
+
+.behavior-bar-row {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 11px;
+}
+
+.behavior-bar-labels {
+  display: flex;
+  justify-content: space-between;
+  color: #cbd5e1;
+}
+
+.behavior-bar-track {
+  height: 5px;
+  border-radius: 999px;
+  background: #0b1120;
+  overflow: hidden;
+}
+
+.behavior-bar-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, var(--accent), var(--accent-2));
+  transition: width 0.3s ease;
+}
+
+.interest-chip-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.interest-chip {
+  font-size: 11px;
+  padding: 3px 8px;
+  border-radius: 7px;
+  background: #0d1322;
+  border: 1px solid var(--border);
+  color: #e2e8f0;
+}

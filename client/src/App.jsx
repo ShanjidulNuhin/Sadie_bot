@@ -329,9 +329,27 @@ export default function App() {
     return () => ws.close();
   }, []);
 
+  const trackBehaviorView = (topic, kind = 'image', count = 1) => {
+    const cleanTopic = String(topic || snapshot?.browser?.pageData?.searchQuery || '').trim();
+    fetch('/api/behavior/view', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(authToken ? { 'x-auth-token': authToken } : {}),
+      },
+      body: JSON.stringify({ topic: cleanTopic, kind, count }),
+    }).catch(() => {});
+  };
+
   const openLightboxFromGallery = (images, index) => {
     if (!Array.isArray(images) || images.length === 0) return;
     setLightbox({ images, index });
+    const clicked = images[index];
+    trackBehaviorView(
+      snapshot?.browser?.pageData?.searchQuery || clicked?.title?.replace(/\s*\([^)]*\)$/, ''),
+      'image',
+      1
+    );
   };
 
   const dockFrontImages = async () => {
@@ -356,6 +374,7 @@ export default function App() {
     } else {
       setLightbox({ images: [img], index: 0 });
     }
+    trackBehaviorView(snapshot?.browser?.pageData?.searchQuery || img?.title, 'image', 1);
   };
 
   const prevLightboxImage = () => {
@@ -1855,6 +1874,64 @@ export default function App() {
 
             {rightTab === 'memory' && (
               <div className="scroll-y" style={{ flex: 1 }}>
+                {snapshot?.behaviorAnalysis && (
+                  <div className="behavior-card">
+                    <div className="behavior-card-head">
+                      <span>User Behavior, Mentality & Interests</span>
+                      <span style={{ fontSize: 10, color: 'var(--muted)' }}>
+                        {snapshot.behaviorAnalysis.totalMessages || 0} msgs
+                      </span>
+                    </div>
+
+                    <div className="behavior-pills">
+                      <span className="behavior-pill">{snapshot.behaviorAnalysis.communicationStyle}</span>
+                      <span className="behavior-pill mentality">{snapshot.behaviorAnalysis.mentality}</span>
+                      <span className="behavior-pill mood">
+                        Mood: {snapshot.behaviorAnalysis.dominantEmotion}
+                      </span>
+                    </div>
+
+                    <p className="behavior-summary-text">
+                      {snapshot.behaviorAnalysis.narrativeSummary}
+                    </p>
+
+                    <div className="behavior-sublabel">Mentality Profile</div>
+                    {[
+                      ['Curiosity', snapshot.behaviorAnalysis.mentalityTraits?.curiosity ?? 0],
+                      ['Directness', snapshot.behaviorAnalysis.mentalityTraits?.directness ?? 0],
+                      ['Positivity', snapshot.behaviorAnalysis.mentalityTraits?.positivity ?? 0],
+                      ['Calmness', snapshot.behaviorAnalysis.mentalityTraits?.calmness ?? 0],
+                    ].map(([label, val]) => (
+                      <div className="behavior-bar-row" key={label}>
+                        <div className="behavior-bar-labels">
+                          <span>{label}</span>
+                          <span>{val}%</span>
+                        </div>
+                        <div className="behavior-bar-track">
+                          <div className="behavior-bar-fill" style={{ width: `${val}%` }} />
+                        </div>
+                      </div>
+                    ))}
+
+                    {(snapshot.behaviorAnalysis.topInterests || []).length > 0 && (
+                      <>
+                        <div className="behavior-sublabel">What User Looks At Most</div>
+                        <div className="interest-chip-row">
+                          {snapshot.behaviorAnalysis.topInterests.map((item) => (
+                            <span
+                              key={item.topic}
+                              className="interest-chip"
+                              title={`${item.category} · ${item.views || 0} view(s)`}
+                            >
+                              {item.topic} ({item.count}x)
+                            </span>
+                          ))}
+                        </div>
+                      </>
+                    )}
+                  </div>
+                )}
+
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
                   <strong style={{ fontSize: 12, color: '#a5f3fc' }}>Learned Facts (Semantic)</strong>
                   <button className="pill-btn danger" onClick={() => triggerSim({ action: 'clear_memories' })}>

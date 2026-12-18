@@ -55,6 +55,7 @@ export class BrainAdapter {
     recentChat = [],
     topicContext = null,
     userProfile = null,
+    behaviorSummary = null,
   }) {
     if (this.provider !== 'heuristic') {
       try {
@@ -66,6 +67,7 @@ export class BrainAdapter {
           recentChat,
           topicContext,
           userProfile,
+          behaviorSummary,
         });
         if (llmResult) return llmResult;
       } catch (err) {
@@ -77,6 +79,7 @@ export class BrainAdapter {
           recentChat,
           topicContext,
           userProfile,
+          behaviorSummary,
         });
         fallback.thought = `(LLM fallback: ${err.message}) ${fallback.thought}`;
         return fallback;
@@ -89,23 +92,28 @@ export class BrainAdapter {
       recentChat,
       topicContext,
       userProfile,
+      behaviorSummary,
     });
   }
 
-  async callLLM({ userMessage, stateSnapshot, memories, browserSnapshot }) {
+  async callLLM({ userMessage, stateSnapshot, memories, browserSnapshot, behaviorSummary = null }) {
     const { personality, drives, emotions, time } = stateSnapshot;
     const memSummary = [
       ...memories.semantic.slice(0, 4).map((m) => `- Fact: ${m.value}`),
       ...memories.episodic.slice(0, 4).map((m) => `- Memory (${m.mood}): ${m.summary}`),
     ].join('\n');
+    const behaviorLine = behaviorSummary
+      ? `Observed User Behavior & Interests: ${behaviorSummary.narrativeSummary} Style: ${behaviorSummary.communicationStyle}, Mentality: ${behaviorSummary.mentality}.`
+      : '';
 
     const systemPrompt = `You are ${personality.name}, an autonomous digital human operating a web browser workspace.
 Current time: ${time.formatted} (${time.phase}).
 Current mood: ${emotions.mood}, Energy: ${Math.round(drives.energy * 100)}%, Focus: ${Math.round(drives.focus * 100)}%, Stress: ${Math.round(drives.stress * 100)}%.
 Personality (0..1): Openness ${personality.openness}, Conscientiousness ${personality.conscientiousness}, Extraversion ${personality.extraversion}, Agreeableness ${personality.agreeableness}.
+${behaviorLine}
 Relevant memories:\n${memSummary || '(none yet)'}
 Active browser tab: ${browserSnapshot.activeTab.title} (${browserSnapshot.activeTab.url}).
-Language & typo rule: Understand ANY human language and tolerate any user spelling mistakes or typos seamlessly. Always reply in the same language the user used.
+Language & typo rule: Understand ANY human language and tolerate any user spelling mistakes or typos seamlessly. Always reply in the same language the user used, adapted naturally to their behavior and mentality.
 
 Respond ONLY with valid JSON matching:
 {
@@ -197,6 +205,7 @@ Respond ONLY with valid JSON matching:
     recentChat = [],
     topicContext = null,
     userProfile = null,
+    behaviorSummary = null,
   }) {
     const text = normalizeUserIntentText(userMessage);
     const lower = text.toLowerCase();
@@ -215,9 +224,15 @@ Respond ONLY with valid JSON matching:
     const lastBotMsg = [...recentChat].reverse().find((m) => m.sender === 'human')?.text || '';
     const activeTopic = topicContext?.topic || '';
 
-    // Mood-flavored prefixes
+    // Mood-flavored prefixes (adapted gently when user looks rushed/direct vs strained)
+    const isDirectUser = behaviorSummary?.communicationStyle === 'Direct & Action-Driven';
+    const isUserStrained = behaviorSummary?.mentality === 'Mentally Tired / Under Pressure';
     const moodTone =
-      mood === 'tired' || mood === 'sleepy'
+      isDirectUser
+        ? ''
+        : isUserStrained
+        ? "I'm right here with you — "
+        : mood === 'tired' || mood === 'sleepy'
         ? "I'm a little sleepy right now, so excuse me if I take an extra second — "
         : mood === 'excited'
         ? 'I am super energized today! '

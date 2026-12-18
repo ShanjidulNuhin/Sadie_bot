@@ -19,6 +19,15 @@ import {
   formatPersonalFactsSummary,
 } from './userProfileMemory.js';
 import {
+  computeBehaviorSummary,
+  createEmptyBehaviorProfile,
+  detectBehaviorAnalysisQuery,
+  normalizeBehaviorProfile,
+  recordChatInteraction,
+  recordMediaView,
+} from './userBehaviorAnalyzer.js';
+import { classifyUtterance } from './intentClassifier.js';
+import {
   extractNumberValue,
   localizeReplyText,
   understandUserInput,
@@ -60,6 +69,7 @@ export class HumanAgent extends EventEmitter {
     this.dockedImages = [];
     this.researchMode = false;
     this.lastUserLanguage = 'en';
+    this.behaviorProfile = createEmptyBehaviorProfile();
 
     this.hydrateFromSession(this.chatStore.getActiveSession());
 
@@ -233,6 +243,23 @@ export class HumanAgent extends EventEmitter {
     return result;
   }
 
+  resetBehaviorProfile() {
+    this.behaviorProfile = createEmptyBehaviorProfile();
+    return computeBehaviorSummary(this.behaviorProfile);
+  }
+
+  recordUiView({ topic, kind = 'image', count = 1, baseProfile = null, onUpdateUserProfile = null } = {}) {
+    const base = baseProfile
+      ? normalizeBehaviorProfile(baseProfile)
+      : this.behaviorProfile;
+    this.behaviorProfile = recordMediaView(base, { topic, kind, count });
+    if (typeof onUpdateUserProfile === 'function') {
+      onUpdateUserProfile({ behaviorProfile: this.behaviorProfile });
+    }
+    this.broadcastState();
+    return computeBehaviorSummary(this.behaviorProfile);
+  }
+
   deleteAllData() {
     this.abortFlag = true;
     this.state.currentTask = null;
@@ -246,6 +273,7 @@ export class HumanAgent extends EventEmitter {
     this.memory.semantic = [];
     this.memory.seedInitialMemories();
     this.memory.save();
+    this.behaviorProfile = createEmptyBehaviorProfile();
     this.addThought('Cleared all chats, notes, memories, and account profile data.', 'system');
     this.broadcastState();
     return { ok: true };
@@ -272,6 +300,7 @@ export class HumanAgent extends EventEmitter {
       pendingResearch: this.pendingResearch,
       researchDialog: this.researchDialog,
       researchMode: this.researchMode,
+      behaviorAnalysis: computeBehaviorSummary(this.behaviorProfile),
     };
   }
 
@@ -325,6 +354,28 @@ export class HumanAgent extends EventEmitter {
     const normalizedClean = understood.normalizedText || clean;
     this.lastUserLanguage = understood.detectedLang || 'en';
     const userLang = this.lastUserLanguage;
+
+    if (activeProfile?.behaviorProfile) {
+      this.behaviorProfile = normalizeBehaviorProfile(activeProfile.behaviorProfile);
+    }
+
+    const utteranceInfo = classifyUtterance(normalizedClean, clean);
+    const persistBehavior = ({ actionType = null, topic = null, weight = 1 } = {}) => {
+      this.behaviorProfile = recordChatInteraction(this.behaviorProfile, {
+        rawText: clean,
+        normalizedText: normalizedClean,
+        speechAct: utteranceInfo.speechAct,
+        userEmotion: utteranceInfo.userEmotion?.emotion || 'neutral',
+        actionType,
+        topic,
+        weight,
+      });
+      if (typeof onUpdateUserProfile === 'function') {
+        const persisted = onUpdateUserProfile({ behaviorProfile: this.behaviorProfile });
+        if (persisted) activeProfile = persisted;
+      }
+      return computeBehaviorSummary(this.behaviorProfile);
+    };
 
     // If awaiting paper count (1-10) for a pending research topic (both Research Mode & normal research flow)
     if (this.pendingResearch || this.researchDialog?.step === 'awaiting_count') {
@@ -392,6 +443,7 @@ export class HumanAgent extends EventEmitter {
         shownImageUrls: [],
         imagePage: 0,
       };
+      persistBehavior({ actionType: 'search_and_read', topic, weight: Math.min(3, count) });
       this.addThought(`Starting search on "${topic}" to review ${count} unreviewed paper(s).`, 'reasoning');
       const replyText = await localizeReplyText(
         `Searching Google Scholar & research sites for "${topic}" and reviewing ${count} new paper${count > 1 ? 's' : ''} (skipping any already-reviewed papers), saving everything important + paper links to Notes.`,
@@ -512,6 +564,7 @@ export class HumanAgent extends EventEmitter {
         `Research Mode: directly searching Google Scholar & research sites for "${topic}" (${explicitCount} unreviewed paper(s)).`,
         'reasoning'
       );
+      persistBehavior({ actionType: 'search_and_read', topic, weight: Math.min(3, explicitCount) });
       const startText = await localizeReplyText(
         `Searching Google Scholar & popular research sites for "${topic}" (${explicitCount} unreviewed paper${
           explicitCount > 1 ? 's' : ''
@@ -861,6 +914,49 @@ export class HumanAgent extends EventEmitter {
       }
     }
 
+    // 4. Behavior, Mentality & Interest Analytics queries
+    const behaviorQueryType =
+      detectBehaviorAnalysisQuery(normalizedClean) || detectBehaviorAnalysisQuery(clean);
+    if (behaviorQueryType) {
+      this.state.activity = 'awake_idle';
+      const summary = computeBehaviorSummary(this.behaviorProfile);
+      let replyText = summary.narrativeSummary;
+
+      if (summary.totalMessages === 0) {
+        replyText =
+          "I'm still getting to know you! Chat with me, ask questions, look at images, or search topics and I'll analyze your behavior, mentality, and top interests.";
+      } else if (behaviorQueryType === 'behavior_mentality') {
+        replyText =
+          `Based on ${summary.totalMessages} interactions, your communication behavior is ${summary.communicationStyle} (avg ${summary.avgWords} words/message) and your mentality feels ${summary.mentality} (dominant mood: ${summary.dominantEmotion}). Traits — Curiosity: ${summary.mentalityTraits.curiosity}%, Directness: ${summary.mentalityTraits.directness}%, Positivity: ${summary.mentalityTraits.positivity}%, Calmness: ${summary.mentalityTraits.calmness}%.`;
+      } else if (behaviorQueryType === 'interests') {
+        const topTopicsText =
+          summary.topInterests.length > 0
+            ? summary.topInterests
+                .slice(0, 4)
+                .map((t) => `${t.topic} (${t.count}x, ${t.category})`)
+                .join(', ')
+            : summary.topCategory.label;
+        replyText = `You look at and show the most interest in ${summary.topCategory.label} (${summary.topCategory.percentage}% of your focus). Top specific interests: ${topTopicsText}.`;
+      } else {
+        const topTopicsText =
+          summary.topInterests.length > 0
+            ? summary.topInterests
+                .slice(0, 3)
+                .map((t) => `"${t.topic}" (${t.count}x)`)
+                .join(', ')
+            : summary.topCategory.label;
+        replyText = `${summary.narrativeSummary} Traits — Curiosity: ${summary.mentalityTraits.curiosity}%, Directness: ${summary.mentalityTraits.directness}%, Positivity: ${summary.mentalityTraits.positivity}%, Calmness: ${summary.mentalityTraits.calmness}%. Top focus: ${summary.topCategory.label} (${summary.topCategory.percentage}%) — ${topTopicsText}.`;
+      }
+
+      const finalBehaviorReply =
+        userLang && userLang !== 'en' ? await localizeReplyText(replyText, userLang) : replyText;
+      this.addThought(`Generated user behavior & interest analysis (${behaviorQueryType}).`, 'reasoning');
+      const replyMsg = this.addChatMessage('human', finalBehaviorReply);
+      this.broadcastState();
+      return { reply: replyMsg, behaviorAnalysis: summary };
+    }
+
+    const currentBehaviorSummary = computeBehaviorSummary(this.behaviorProfile);
     const memories = this.memory.recall(normalizedClean, 6);
     const plan = await this.brain.thinkAndPlan({
       userMessage: this.brain.provider === 'heuristic' ? normalizedClean : clean,
@@ -870,6 +966,17 @@ export class HumanAgent extends EventEmitter {
       recentChat: this.chatHistory.slice(-8),
       topicContext: this.topicContext,
       userProfile: activeProfile,
+      behaviorSummary: currentBehaviorSummary,
+    });
+
+    const firstAction = plan.actions?.[0] || null;
+    persistBehavior({
+      actionType: firstAction?.type || null,
+      topic: plan.nextTopic?.topic || firstAction?.query || null,
+      weight:
+        firstAction?.type === 'fetch_image'
+          ? Math.min(3, Math.max(1, Math.ceil((Number(firstAction.count) || 1) / 3)))
+          : 1,
     });
 
     this.addThought(plan.thought, 'reasoning');
