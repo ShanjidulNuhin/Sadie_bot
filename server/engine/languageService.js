@@ -213,8 +213,15 @@ const MULTILINGUAL_INTENT_REPLACEMENTS = [
   [/\b(?:amake|amk|mujhe|mujhko|humko)\b/gi, ' me '],
   [/\b(?:amar|amr|meri|mere)\b/gi, ' my '],
   [/\b(?:ekta|ekti)\b/gi, ' 1 '],
+  // Romanized Banglish / Hinglish / global conversational greetings & feelings
+  [/\b(?:tumi\s+)?(?:kemon|kmn)\s+(?:acho|aso|achen|achis)(?:\s+(?:tumi|apni|tui))?\b/gi, ' how are you '],
+  [/\b(?:ki\s+obostha|ki\s+khobor)\b/gi, ' how are you '],
+  [/\b(?:aap\s+)?(?:kaise|kaisi)\s+(?:ho|hain)\b/gi, ' how are you '],
+  [/\b(?:kya\s+haal\s+hai)\b/gi, ' how are you '],
+  [/\b(?:ami\s+)?(?:bhalo|valo|valoi)\s+achi\b/gi, ' i am feeling good '],
+  [/\b(?:amar\s+)?(?:mon\s+kharap|khub\s+kosto|kosto\s+hocche)\b/gi, ' i am feeling sad '],
   [/\b(?:aajker|ajker|aaj|aj)\b/gi, ' today '],
-  [/\b(?:kemon|acho|achen|ache|ajke|gulo|gula|koro|korun)\b/gi, ' '],
+  [/\b(?:gulo|gula|koro|korun)\b/gi, ' '],
   [/আমাকে|আমার|এর|টি|টা|গুলো|কেমন\s*আছে|আজকের|আজ/gu, ' '],
   [/मुझे|की|के|का|कैसा\s*है|आज\s*का|आज/gu, ' '],
 ];
@@ -275,7 +282,10 @@ const EXACT_TYPO_MAP = {
   tast: 'task', tsk: 'task', nte: 'note', noot: 'note', jounral: 'journal', jornal: 'journal',
   rember: 'remember', remembr: 'remember', remmeber: 'remember',
   feelng: 'feeling', tierd: 'tired', tirde: 'tired', sterssed: 'stressed', stresed: 'stressed',
-  heppy: 'happy', hapy: 'happy', exicted: 'excited', awsome: 'awesome', awesom: 'awesome',
+  heppy: 'happy', hapy: 'happy', exicted: 'excited', excitd: 'excited', awsome: 'awesome', awesom: 'awesome',
+  depessed: 'depressed', lonley: 'lonely', angrry: 'angry', frustated: 'frustrated',
+  wher: 'where', whre: 'where', wht: 'what', waht: 'what', hwo: 'how', wyh: 'why', whn: 'when',
+  abot: 'about', abut: 'about', birtday: 'birthday', brithday: 'birthday', bday: 'birthday',
 };
 
 // Bounded Damerau-Levenshtein command vocabulary (long/unambiguous intent keywords only)

@@ -37,6 +37,7 @@ import BrowserViewport from './components/BrowserViewport.jsx';
 import LoginPage from './components/LoginPage.jsx';
 import RegisterPage from './components/RegisterPage.jsx';
 import BirthdayCelebration from './components/BirthdayCelebration.jsx';
+import WelcomeOverlay from './components/WelcomeOverlay.jsx';
 
 const BIRTHDAY_MONTHS = [
   'January', 'February', 'March', 'April', 'May', 'June',
@@ -166,6 +167,20 @@ export default function App() {
   const [birthdayOverlayOpen, setBirthdayOverlayOpen] = useState(false);
   const [partyModeEnabled, setPartyModeEnabled] = useState(false);
   const [deleteAccountConfirmOpen, setDeleteAccountConfirmOpen] = useState(false);
+  const [welcomeOverlayUser, setWelcomeOverlayUser] = useState(null);
+  const [typedBrandName, setTypedBrandName] = useState('');
+  const [brandTypingActive, setBrandTypingActive] = useState(false);
+  const [brandTypeSeq, setBrandTypeSeq] = useState(0);
+  const [dockFlight, setDockFlight] = useState(null);
+
+  const viewportStageRef = useRef(null);
+  const underScreenRowRef = useRef(null);
+  const prevFrontStateRef = useRef({
+    visible: false,
+    images: [],
+    dockedLen: 0,
+    chatId: null,
+  });
 
   const birthdayInfo = useMemo(() => getBirthdayDetailsForUser(authUser), [authUser]);
 
@@ -271,12 +286,17 @@ export default function App() {
         if (data?.authenticated && data?.user) {
           setAuthUser(data.user);
           activateBirthdayStateForUser(data.user, { forceOverlay: false });
+          if (data.user.role !== 'guest') {
+            setBrandTypeSeq((n) => n + 1);
+          }
         } else if (savedTok) {
           localStorage.removeItem('vh_auth_token');
           setAuthToken('');
           setAuthUser(null);
           setBirthdayOverlayOpen(false);
           setPartyModeEnabled(false);
+          setWelcomeOverlayUser(null);
+          setTypedBrandName('');
         }
       })
       .catch(() => {});
@@ -454,7 +474,45 @@ export default function App() {
     setAuthSuccessNotice('');
     navigateToPage('app');
     activateBirthdayStateForUser(user, { forceOverlay: true });
+
+    const isBday = getBirthdayDetailsForUser(user).isBirthday;
+    if (user && user.role !== 'guest') {
+      if (!isBday) {
+        setTypedBrandName('');
+        setBrandTypingActive(false);
+        setWelcomeOverlayUser(user);
+      } else {
+        setWelcomeOverlayUser(null);
+        setBrandTypeSeq((n) => n + 1);
+      }
+    } else {
+      // Guest user: no welcome popup, keep default branding intact
+      setWelcomeOverlayUser(null);
+      setTypedBrandName('');
+      setBrandTypingActive(false);
+    }
   };
+
+  useEffect(() => {
+    if (!brandTypeSeq || !authUser || authUser.role === 'guest') return;
+    const fullName = String(authUser.name || authUser.email || '').trim();
+    if (!fullName) return;
+
+    let idx = 0;
+    setTypedBrandName('');
+    setBrandTypingActive(true);
+
+    const timer = setInterval(() => {
+      idx += 1;
+      setTypedBrandName(fullName.slice(0, idx));
+      if (idx >= fullName.length) {
+        clearInterval(timer);
+        setTimeout(() => setBrandTypingActive(false), 600);
+      }
+    }, 45);
+
+    return () => clearInterval(timer);
+  }, [brandTypeSeq, authUser]);
 
   const handleLogout = async () => {
     try {
@@ -470,6 +528,9 @@ export default function App() {
     setAuthUser(null);
     setBirthdayOverlayOpen(false);
     setPartyModeEnabled(false);
+    setWelcomeOverlayUser(null);
+    setTypedBrandName('');
+    setBrandTypingActive(false);
   };
 
   const dismissBirthdayOverlay = () => {
@@ -511,6 +572,9 @@ export default function App() {
     setAuthUser(null);
     setBirthdayOverlayOpen(false);
     setPartyModeEnabled(false);
+    setWelcomeOverlayUser(null);
+    setTypedBrandName('');
+    setBrandTypingActive(false);
   };
 
   const sendMessage = async (textOverride) => {
@@ -858,6 +922,62 @@ export default function App() {
   const hasDockedImages =
     Array.isArray(snapshot?.dockedImages) && snapshot.dockedImages.length > 0;
 
+  // Trigger smooth front-to-bottom flight animation whenever front images dock under the screen
+  useEffect(() => {
+    const dockedLen = Array.isArray(snapshot?.dockedImages) ? snapshot.dockedImages.length : 0;
+    const activeId = snapshot?.activeChatId || null;
+    const prev = prevFrontStateRef.current;
+
+    if (
+      prev.chatId === activeId &&
+      prev.visible &&
+      prev.images.length > 0 &&
+      !showFrontImages &&
+      dockedLen > prev.dockedLen
+    ) {
+      const stageRect = viewportStageRef.current?.getBoundingClientRect();
+      const underRect = underScreenRowRef.current?.getBoundingClientRect();
+      if (stageRect && underRect && stageRect.width > 0 && underRect.width > 0) {
+        const targetW = Math.max(220, (underRect.width - 10) / 2);
+        const targetH = Math.min(390, Math.max(220, underRect.height || 380));
+        setDockFlight({
+          id: Date.now(),
+          images: prev.images.slice(0, 4),
+          count: prev.images.length,
+          fromRect: {
+            left: stageRect.left,
+            top: stageRect.top,
+            width: stageRect.width,
+            height: stageRect.height,
+          },
+          toRect: {
+            left: underRect.left,
+            top: underRect.top,
+            width: targetW,
+            height: targetH,
+          },
+        });
+      }
+    } else if (showFrontImages && dockFlight) {
+      setDockFlight(null);
+    }
+
+    prevFrontStateRef.current = {
+      visible: showFrontImages,
+      images: showFrontImages ? snapshot.frontImages : [],
+      dockedLen,
+      chatId: activeId,
+    };
+  }, [showFrontImages, snapshot?.frontImages, snapshot?.dockedImages, snapshot?.activeChatId]);
+
+  useEffect(() => {
+    if (!dockFlight?.id) return undefined;
+    const clearTimer = setTimeout(() => {
+      setDockFlight(null);
+    }, 700);
+    return () => clearTimeout(clearTimer);
+  }, [dockFlight?.id]);
+
   if (page === 'login') {
     return (
       <LoginPage
@@ -887,6 +1007,10 @@ export default function App() {
   }
 
   const isPartyActive = Boolean(authUser && birthdayInfo.isBirthday && partyModeEnabled);
+  const isRegisteredUser = Boolean(authUser && authUser.role !== 'guest');
+  const displayedBrandName = isRegisteredUser
+    ? typedBrandName || (welcomeOverlayUser ? '' : authUser?.name || authUser?.email || '')
+    : '';
 
   return (
     <div className={`app-shell ${isPartyActive ? 'party-mode' : ''}`}>
@@ -911,8 +1035,17 @@ export default function App() {
       <header className="topbar">
         <div className="brand">
           <div className="brand-dot" />
-          <h1>ViewLike Human</h1>
-          <span>Autonomous Digital Human Control Center</span>
+          {isRegisteredUser ? (
+            <h1 className="brand-user-name">
+              <span>{displayedBrandName}</span>
+              {brandTypingActive && <span className="brand-type-cursor" aria-hidden="true" />}
+            </h1>
+          ) : (
+            <>
+              <h1>ViewLike Human</h1>
+              <span>Autonomous Digital Human Control Center</span>
+            </>
+          )}
         </div>
 
         <div className="topbar-controls">
@@ -1176,7 +1309,10 @@ export default function App() {
               </button>
             </form>
 
-            <div className={`viewport-stage ${showFrontImages ? 'has-front-images' : ''}`}>
+            <div
+              ref={viewportStageRef}
+              className={`viewport-stage ${showFrontImages ? 'has-front-images' : ''}`}
+            >
               <BrowserViewport
                 browser={snapshot?.browser}
                 activity={human?.activity}
@@ -1263,7 +1399,10 @@ export default function App() {
           </div>
 
           {/* Exact under the screen: Left = Previous Images shelf, Right = Inner Monologue */}
-          <div className={`under-screen-row ${hasDockedImages ? 'has-docked' : ''}`}>
+          <div
+            ref={underScreenRowRef}
+            className={`under-screen-row ${hasDockedImages ? 'has-docked' : ''}`}
+          >
             {Array.isArray(snapshot?.dockedImages) && snapshot.dockedImages.length > 0 && (
               <div className="card docked-images-card">
                 <div className="card-header" style={{ marginBottom: 6 }}>
@@ -1282,7 +1421,11 @@ export default function App() {
                 </div>
                 <div className="docked-images-grid">
                   {snapshot.dockedImages.map((img, idx) => (
-                    <div key={`dock-img-${idx}`} className="docked-image-item">
+                    <div
+                      key={`dock-img-${idx}`}
+                      className="docked-image-item"
+                      style={{ animationDelay: `${Math.min(idx, 7) * 40}ms` }}
+                    >
                       <button
                         type="button"
                         className="docked-image-btn"
@@ -2028,6 +2171,55 @@ export default function App() {
           onDismiss={dismissBirthdayOverlay}
         />
       )}
+
+      {/* Registered User Welcome Overlay (no party effects; after 2s glides to topbar & types name) */}
+      {welcomeOverlayUser && !birthdayOverlayOpen && (
+        <WelcomeOverlay
+          userName={welcomeOverlayUser.name || welcomeOverlayUser.email}
+          onStartBrandType={() => setBrandTypeSeq((n) => n + 1)}
+          onComplete={() => setWelcomeOverlayUser(null)}
+        />
+      )}
+
+      {/* Smooth Front-to-Bottom Image Dock Flight Animation (pure CSS keyframe + auto unmount) */}
+      {dockFlight && !showFrontImages && (() => {
+        const dx = dockFlight.toRect.left - dockFlight.fromRect.left;
+        const dy = dockFlight.toRect.top - dockFlight.fromRect.top;
+        const sx = Math.max(0.25, dockFlight.toRect.width / Math.max(1, dockFlight.fromRect.width));
+        const sy = Math.max(0.25, dockFlight.toRect.height / Math.max(1, dockFlight.fromRect.height));
+        return (
+          <div
+            key={dockFlight.id}
+            className="dock-flight-card"
+            aria-hidden="true"
+            onAnimationEnd={() => setDockFlight(null)}
+            style={{
+              left: dockFlight.fromRect.left,
+              top: dockFlight.fromRect.top,
+              width: dockFlight.fromRect.width,
+              height: dockFlight.fromRect.height,
+              '--dock-dx': `${dx}px`,
+              '--dock-dy': `${dy}px`,
+              '--dock-sx': sx,
+              '--dock-sy': sy,
+            }}
+          >
+            <div className="dock-flight-head">
+              Moving {dockFlight.count} image{dockFlight.count > 1 ? 's' : ''} to Previous Images...
+            </div>
+            <div className={`dock-flight-grid ${dockFlight.images.length === 1 ? 'single' : ''}`}>
+              {dockFlight.images.map((img, i) => (
+                <img
+                  key={`flight-img-${i}`}
+                  src={img.thumbUrl || img.url}
+                  alt=""
+                  className="dock-flight-thumb"
+                />
+              ))}
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 }

@@ -153,6 +153,14 @@ function toTitleCaseUnderscore(query) {
     .join('_');
 }
 
+function toTitleCaseSpaces(query) {
+  return String(query || '')
+    .trim()
+    .split(/\s+/)
+    .map((w) => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase())
+    .join(' ');
+}
+
 async function searchWikimediaBatch(gsrsearch, sortMode, limit, offset = 0) {
   const url =
     `https://commons.wikimedia.org/w/api.php?action=query&generator=search` +
@@ -209,20 +217,23 @@ function parseCommonsPages(pagesObj, fallbackQuery, forcedRelevance = null) {
 }
 
 async function searchWikimediaImages(query, limit = 10, offset = 0) {
-  const batchLimit = Math.max(15, limit * 3);
-  const tokens = getQueryTokens(query);
-  const exactPhrase = tokens.length >= 2 ? `"${query.trim()}"` : query;
+  const batchLimit = Math.max(18, limit * 3);
+  const titleQuery = toTitleCaseSpaces(query);
+  const tokens = getQueryTokens(titleQuery);
+  const exactPhrase = tokens.length >= 2 ? `"${titleQuery}"` : titleQuery;
 
-  const [catRes, recentExactRes, relExactRes] = await Promise.allSettled([
-    searchWikimediaCategory(query, 30),
+  const [catRes, recentExactRes, relExactRes, broadRes] = await Promise.allSettled([
+    searchWikimediaCategory(titleQuery, 35),
     searchWikimediaBatch(exactPhrase, 'create_timestamp_desc', batchLimit, offset),
     searchWikimediaBatch(exactPhrase, 'relevance', batchLimit, offset),
+    tokens.length >= 2 ? searchWikimediaBatch(titleQuery, 'relevance', batchLimit, offset) : Promise.resolve([]),
   ]);
 
   const combined = [];
   if (catRes.status === 'fulfilled') combined.push(...catRes.value);
   if (recentExactRes.status === 'fulfilled') combined.push(...recentExactRes.value);
   if (relExactRes.status === 'fulfilled') combined.push(...relExactRes.value);
+  if (broadRes.status === 'fulfilled') combined.push(...broadRes.value);
   return combined;
 }
 
@@ -533,6 +544,7 @@ export async function searchImages(
 ) {
   const targetCount = Math.max(1, Math.min(25, Number(limit) || 1));
   let cleanQuery = normalizeUserIntentText(query || 'beautiful nature') || 'beautiful nature';
+  const searchTitleQuery = toTitleCaseSpaces(cleanQuery);
   const excludedSet = new Set(Array.isArray(excludeUrls) ? excludeUrls : Array.from(excludeUrls || []));
   const collected = [];
 
@@ -546,12 +558,12 @@ export async function searchImages(
     // 2. Supplement or fall back to Wikimedia Commons, Wikipedia, and Openverse if needed
     const remainingNeeded = googleApiResults.filter((g) => !excludedSet.has(g.url)).length < targetCount;
     if (remainingNeeded) {
-      const fetchTarget = Math.max(8, targetCount * 2);
+      const fetchTarget = Math.max(10, targetCount * 2);
       const wikiPage = 1 + Math.floor(pageOffset / 3);
       const commonsOffset = pageOffset * 8;
       const settled = await Promise.allSettled([
-        searchWikimediaImages(cleanQuery, fetchTarget, commonsOffset),
-        searchWikipediaPageImages(cleanQuery, fetchTarget),
+        searchWikimediaImages(searchTitleQuery, fetchTarget, commonsOffset),
+        searchWikipediaPageImages(searchTitleQuery, fetchTarget),
         searchOpenverseImages(cleanQuery, fetchTarget, wikiPage),
       ]);
       for (const res of settled) {
@@ -560,8 +572,19 @@ export async function searchImages(
         }
       }
 
-      // If user misspelled entity name (e.g. "albrt einstin", "sadie sinnk") and zero images found, auto-correct via Wikipedia suggestion
-      if (collected.length === 0) {
+      // Check whether any collected image actually passes relevance before deciding spelling retry
+      const preTokens = getQueryTokens(cleanQuery);
+      const preMinRel = preTokens.length >= 2 ? 0.5 : 0.4;
+      const hasRelevantMatch = collected.some((img) => {
+        const rel =
+          typeof img.forcedRelevance === 'number'
+            ? img.forcedRelevance
+            : computeRelevanceScore(`${img.title} ${img.url}`, cleanQuery);
+        return rel >= preMinRel;
+      });
+
+      // If user misspelled entity name (e.g. "albrt einstin", "sadie sinnk", "sadei snik"), auto-correct via Wikipedia suggestion
+      if (!hasRelevantMatch) {
         const suggestion = await fetchSpellingSuggestion(cleanQuery);
         if (suggestion && suggestion.toLowerCase() !== cleanQuery.toLowerCase()) {
           cleanQuery = suggestion;
@@ -621,6 +644,17 @@ export async function searchImages(
     seen.add(img.url);
     unique.push(img);
     if (unique.length >= targetCount) break;
+  }
+
+  // If online real photos were found for this query but all were previously shown across prior turns,
+  // return real HD photos from the fetched pool instead of falling back to an offline SVG illustration.
+  if (unique.length === 0 && useNetwork && relevantOnly.length > 0) {
+    for (const img of pool) {
+      if (!img.url || seen.has(img.url)) continue;
+      seen.add(img.url);
+      unique.push(img);
+      if (unique.length >= targetCount) break;
+    }
   }
 
   if (unique.length === 0) {

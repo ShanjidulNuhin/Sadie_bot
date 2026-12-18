@@ -1250,6 +1250,18 @@ body {
   display: flex;
   flex-direction: column;
   gap: 8px;
+  animation: frontPopIn 0.36s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes frontPopIn {
+  0% {
+    opacity: 0;
+    transform: scale(0.95) translateY(8px);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
 }
 
 .front-image-pop-head {
@@ -1737,4 +1749,222 @@ body {
   border-color: #facc15;
   color: #fef08a;
   font-weight: 700;
+}
+
+/* Registered User Welcome Overlay & Topbar Name Typewriter Animation (No Party Effects) */
+.welcome-cover-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 9998;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: rgba(7, 10, 22, 0.56);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  transition: opacity 0.65s cubic-bezier(0.22, 1, 0.36, 1),
+    backdrop-filter 0.65s cubic-bezier(0.22, 1, 0.36, 1);
+  pointer-events: auto;
+}
+
+.welcome-cover-overlay.is-docking {
+  opacity: 0;
+  backdrop-filter: blur(0px);
+  -webkit-backdrop-filter: blur(0px);
+  pointer-events: none;
+}
+
+.welcome-wish-card {
+  width: min(500px, 92vw);
+  padding: 34px 28px;
+  border-radius: 20px;
+  background: linear-gradient(145deg, rgba(19, 26, 44, 0.94), rgba(15, 23, 42, 0.95));
+  border: 1px solid rgba(34, 211, 238, 0.45);
+  box-shadow:
+    0 24px 72px rgba(0, 0, 0, 0.68),
+    0 0 42px rgba(99, 102, 241, 0.22);
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  animation: welcomeCardEntrance 0.55s cubic-bezier(0.22, 1, 0.36, 1) both;
+  transition: transform 0.68s cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 0.62s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.welcome-wish-card.is-docking {
+  transform: translate3d(-34vw, -40vh, 0) scale(0.45);
+  opacity: 0;
+}
+
+@keyframes welcomeCardEntrance {
+  0% {
+    opacity: 0;
+    transform: translateY(18px) scale(0.94);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.welcome-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 12px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  color: #a5f3fc;
+  background: rgba(34, 211, 238, 0.12);
+  border: 1px solid rgba(34, 211, 238, 0.35);
+}
+
+.welcome-title {
+  margin: 4px 0 0;
+  font-size: clamp(24px, 3.6vw, 34px);
+  font-weight: 800;
+  color: #f8fafc;
+  letter-spacing: 0.01em;
+}
+
+.welcome-user-highlight {
+  background: linear-gradient(90deg, #67e8f9, #818cf8);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+.welcome-subtitle {
+  margin: 2px 0 0;
+  font-size: 14px;
+  color: var(--muted);
+}
+
+.brand-user-name {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 700;
+  letter-spacing: 0.25px;
+  color: #f8fafc;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.brand-type-cursor {
+  display: inline-block;
+  width: 2px;
+  height: 16px;
+  margin-left: 2px;
+  background: var(--accent-2);
+  box-shadow: 0 0 8px var(--accent-2);
+  animation: brandCursorBlink 0.7s step-end infinite;
+}
+
+@keyframes brandCursorBlink {
+  0%, 100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0;
+  }
+}
+
+/* Professional Front-to-Bottom Image Dock Flight Animation */
+.dock-flight-card {
+  position: fixed;
+  z-index: 45;
+  pointer-events: none;
+  border-radius: 12px;
+  border: 1px solid var(--accent-2);
+  background: rgba(13, 19, 34, 0.94);
+  box-shadow:
+    0 20px 50px rgba(0, 0, 0, 0.65),
+    0 0 28px rgba(34, 211, 238, 0.25);
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  overflow: hidden;
+  transform-origin: top left;
+  animation: dockFlightGlide 0.62s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@keyframes dockFlightGlide {
+  0% {
+    opacity: 0.96;
+    transform: translate3d(0px, 0px, 0) scale(1, 1);
+  }
+  75% {
+    opacity: 0.72;
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(var(--dock-dx, 0px), var(--dock-dy, 180px), 0)
+      scale(var(--dock-sx, 0.5), var(--dock-sy, 0.5));
+  }
+}
+
+.dock-flight-head {
+  font-size: 11px;
+  font-weight: 600;
+  color: #a5f3fc;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.dock-flight-grid {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.dock-flight-grid.single {
+  grid-template-columns: 1fr;
+}
+
+.dock-flight-thumb {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: 7px;
+  background: #080c17;
+}
+
+.docked-images-card {
+  animation: dockShelfEnter 0.48s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes dockShelfEnter {
+  0% {
+    opacity: 0;
+    transform: translateY(-10px) scale(0.97);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.docked-image-item {
+  animation: dockItemPopIn 0.42s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes dockItemPopIn {
+  0% {
+    opacity: 0;
+    transform: translateY(-14px) scale(0.92);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
 }
